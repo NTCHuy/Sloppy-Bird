@@ -34,6 +34,8 @@ var score: int = 0
 var _stage_start_x: float = 0.0
 var _next_obstacle_x: float = 18.0
 var _next_powerup_x: float = 28.0
+var _next_aerogel_x: float = 48.0
+var _boss_aerogel_timer: float = 11.0
 var _finale_spawned: bool = false
 var _rng := RandomNumberGenerator.new()
 
@@ -157,6 +159,8 @@ func launch_planet(planet_id: String, mode: GameState.LaunchMode) -> void:
 	_stage_start_x = 0.0
 	_next_obstacle_x = 18.0
 	_next_powerup_x = 29.0
+	_next_aerogel_x = 48.0
+	_boss_aerogel_timer = 11.0
 
 	GameState.unlock_logbook(planet_id)
 	AudioDirector.set_planet_soundscape(planet_id)
@@ -488,8 +492,15 @@ func _process(delta: float) -> void:
 	_update_ghost_trajectory_arc()
 	bird.in_vortex_zone = in_boss_phase and (str(current_planet.get("boss_id", "")) in ["dust_devil_colossus", "great_dark_spot"])
 
+	var t_mode := str(current_planet.get("thermal_mode", "none"))
 	if in_boss_phase:
 		boss.step_boss(delta, bird, camera)
+		if t_mode != "none":
+			_boss_aerogel_timer -= delta
+			if _boss_aerogel_timer <= 0.0:
+				_boss_aerogel_timer = 12.5
+				_spawn_powerup(bird.global_position.x + 13.5, "aerogel_shield")
+			_update_powerups(delta)
 		if not GameState.is_act_one(current_planet_id):
 			_emit_visor_overlay()
 		return
@@ -507,9 +518,13 @@ func _process(delta: float) -> void:
 			_spawn_obstacle_pair(_next_obstacle_x)
 			_next_obstacle_x += float(current_planet.get("obstacle_spacing", 12.2))
 		# Act I has zero equipment / power-ups; Act II+ spawns physics power-ups
-		if not GameState.is_act_one(current_planet_id) and _next_powerup_x < bird.global_position.x + 26.0:
-			_spawn_powerup(_next_powerup_x)
-			_next_powerup_x += _rng.randf_range(26.0, 38.0)
+		if not GameState.is_act_one(current_planet_id):
+			if _next_powerup_x < bird.global_position.x + 26.0:
+				_spawn_powerup(_next_powerup_x)
+				_next_powerup_x += _rng.randf_range(26.0, 38.0)
+			if t_mode != "none" and _next_aerogel_x < bird.global_position.x + 26.0:
+				_spawn_powerup(_next_aerogel_x, "aerogel_shield")
+				_next_aerogel_x += 72.0
 
 	_update_obstacles()
 	_update_powerups(delta)
@@ -1048,6 +1063,7 @@ func _init_act2_obstacle_cache() -> void:
 	var pu_colors := {
 		"gyro_stabilizer": Color(0.298, 0.910, 1.0),
 		"aerogel_shield": Color(1.0, 0.722, 0.302),
+		"cryo_shield": Color(0.431, 0.922, 1.0),
 		"ion_boost": Color(0.361, 1.0, 0.694),
 		"nanobot_patch": Color(0.420, 1.0, 0.584),
 	}
@@ -1199,21 +1215,30 @@ func _make_venus_sulfuric_column(height: float, inverted: bool) -> Node3D:
 	return root
 
 
-func _spawn_powerup(x_pos: float) -> void:
+func _spawn_powerup(x_pos: float, forced_kind: String = "") -> void:
 	var kinds := ["aerogel_shield", "nanobot_patch", "gyro_stabilizer", "ion_boost"]
-	var kind: String = kinds[_rng.randi_range(0, kinds.size() - 1)]
-	if bird.current_hull < bird.max_hull and _rng.randf() < 0.45:
-		kind = "nanobot_patch"
+	var kind: String = forced_kind
+	if kind.is_empty():
+		kind = kinds[_rng.randi_range(0, kinds.size() - 1)]
+		if bird.current_hull < bird.max_hull and _rng.randf() < 0.45:
+			kind = "nanobot_patch"
 
+	var is_cryo := str(current_planet.get("thermal_mode", "none")) == "cryo"
 	var col := Color(0.298, 0.910, 1.0)
 	var emblem := "GYRO"
+	var mat_key := kind
 	match kind:
 		"gyro_stabilizer":
 			col = Color(0.298, 0.910, 1.0)
 			emblem = "GYRO"
 		"aerogel_shield":
-			col = Color(1.0, 0.722, 0.302)
-			emblem = "SHIELD"
+			if is_cryo:
+				col = Color(0.431, 0.922, 1.0)
+				emblem = "CRYO"
+				mat_key = "cryo_shield"
+			else:
+				col = Color(1.0, 0.722, 0.302)
+				emblem = "SHIELD"
 		"ion_boost":
 			col = Color(0.361, 1.0, 0.694)
 			emblem = "ION"
@@ -1228,13 +1253,13 @@ func _spawn_powerup(x_pos: float) -> void:
 	var ring := MeshInstance3D.new()
 	ring.mesh = _act2_mesh_cache["pu_ring"]
 	ring.rotation = Vector3(PI * 0.5, 0.25, 0.0)
-	ring.material_override = _act2_mat_cache["pu_ring_%s" % kind]
+	ring.material_override = _act2_mat_cache["pu_ring_%s" % mat_key]
 	root.add_child(ring)
 
 	var disc := MeshInstance3D.new()
 	disc.mesh = _act2_mesh_cache["pu_disc"]
 	disc.rotation = Vector3(PI * 0.5, 0.0, 0.0)
-	disc.material_override = _act2_mat_cache["pu_disc_%s" % kind]
+	disc.material_override = _act2_mat_cache["pu_disc_%s" % mat_key]
 	root.add_child(disc)
 
 	var lbl := Label3D.new()

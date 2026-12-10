@@ -21,6 +21,9 @@ class _VisorCanvas extends Control:
 	var weight_kg: float = 1.7
 	var pressure_atm: float = 0.0
 	var heat: float = 0.0
+	var thermal_mode: String = "none"
+	var thermal_saturated: bool = false
+	var saturation_pulse: float = 0.0
 	var hull: int = 3
 	var max_hull: int = 3
 	var score: int = 0
@@ -52,6 +55,8 @@ class _VisorCanvas extends Control:
 		anim_time += delta
 		if callout_timer > 0.0:
 			callout_timer = maxf(callout_timer - delta, 0.0)
+		if saturation_pulse > 0.0:
+			saturation_pulse = maxf(saturation_pulse - delta * 1.8, 0.0)
 		var vp := get_viewport_rect().size
 		if vp.x < 10.0 or vp.y < 10.0:
 			return
@@ -73,7 +78,8 @@ class _VisorCanvas extends Control:
 		if vp.x < 10.0 or vp.y < 10.0:
 			return
 		var heat_t := clampf((heat - 0.22) / 0.55, 0.0, 1.0)
-		var base_col := Color(0.298, 0.910, 1.0).lerp(Color(1.0, 0.620, 0.173), heat_t)
+		var extreme_target := Color(0.56, 0.96, 1.0) if thermal_mode == "cryo" else Color(1.0, 0.620, 0.173)
+		var base_col := Color(0.298, 0.910, 1.0).lerp(extreme_target, heat_t)
 		var hud_col := Color(base_col.r, base_col.g, base_col.b, 0.68)
 		var dim_col := Color(base_col.r, base_col.g, base_col.b, 0.22)
 		var font := ThemeDB.fallback_font
@@ -121,9 +127,16 @@ class _VisorCanvas extends Control:
 		var heat_clamped := clampf(heat, 0.0, 1.0)
 		if heat_clamped > 0.01:
 			var thm_fill := lerpf(thm_start, thm_end, heat_clamped)
-			var thm_col := Color(0.298, 0.910, 1.0, 0.82) if heat_clamped < 0.45 else (Color(1.0, 0.620, 0.173, 0.86) if heat_clamped < 0.78 else Color(1.0, 0.28, 0.22, 0.92))
+			var sat_blink := (0.65 + 0.35 * sin(anim_time * 16.0)) if thermal_saturated else 1.0
+			var thm_col := Color(0.298, 0.910, 1.0, 0.82)
+			if thermal_mode == "cryo":
+				thm_col = Color(0.298, 0.910, 1.0, 0.84).lerp(Color(0.72, 0.96, 1.0, 0.95), clampf((heat_clamped - 0.45) / 0.55, 0.0, 1.0))
+			else:
+				thm_col = Color(1.0, 0.722, 0.302, 0.86) if heat_clamped < 0.75 else Color(1.0, 0.26, 0.20, 0.94)
+			thm_col.a = clampf(thm_col.a * sat_blink + saturation_pulse * 0.2, 0.0, 1.0)
 			draw_arc(arc_c, 48.0, thm_start, thm_fill, 14, thm_col, 3.4, true)
-		_draw_text_shadow(font, arc_c + Vector2(-58.0, -34.0), "THM", 9, hud_col)
+		var arc_lbl := "HEAT" if thermal_mode == "heat" else ("CRYO" if thermal_mode == "cryo" else "THM")
+		_draw_text_shadow(font, arc_c + Vector2(-60.0, -34.0), arc_lbl, 9, hud_col)
 
 		# Hull Integrity Arc Segments
 		var hull_r := 36.0
@@ -353,9 +366,13 @@ func update_telemetry(t: Dictionary) -> void:
 	_visor_canvas.weight_kg = float(t.get("weight_kg", 10.0))
 	_visor_canvas.pressure_atm = float(t.get("pressure_atm", 1.0))
 	var h := clampf(float(t.get("heat", 0.0)), 0.0, 1.0)
+	var t_mode := str(t.get("thermal_mode", "none"))
 	_visor_canvas.heat = h
+	_visor_canvas.thermal_mode = t_mode
+	_visor_canvas.thermal_saturated = bool(t.get("thermal_saturated", false))
 	if _visor_vignette_mat:
 		_visor_vignette_mat.set_shader_parameter("heat_ratio", h)
+		_visor_vignette_mat.set_shader_parameter("cryo_mode", 1.0 if t_mode == "cryo" else 0.0)
 
 
 func update_visor_overlay(data: Dictionary) -> void:
@@ -397,9 +414,12 @@ func update_powerups(timers: Dictionary) -> void:
 	if _act_one_hidden or _visor_canvas == null:
 		return
 	var tags: Array[Dictionary] = []
+	var is_cryo := (_visor_canvas.thermal_mode == "cryo")
+	var aero_lbl := "AEROGEL • CRYO SHIELD" if is_cryo else "AEROGEL • HEAT SHIELD"
+	var aero_col := Color(0.431, 0.922, 1.0) if is_cryo else Color(1.0, 0.722, 0.302)
 	var specs := [
 		["gyro_stabilizer", "GYRO • WIND LOCK", 10.0, Color(0.298, 0.910, 1.0)],
-		["aerogel_shield", "AEROGEL • HEAT SHIELD", 11.0, Color(1.0, 0.722, 0.302)],
+		["aerogel_shield", aero_lbl, 12.0, aero_col],
 		["ion_boost", "ION BOOST • +LIFT", 8.5, Color(0.361, 1.0, 0.694)],
 	]
 	for spec in specs:
@@ -418,13 +438,15 @@ func show_powerup_callout(kind: String) -> void:
 		return
 	var txt := ""
 	var col := Color(0.298, 0.910, 1.0)
+	var dur := 1.6
 	match kind:
 		"gyro_stabilizer":
 			txt = "GYRO ONLINE: WIND & SUCTION NULLIFIED"
 			col = Color(0.298, 0.910, 1.0)
 		"aerogel_shield":
-			txt = "AEROGEL ONLINE: THERMAL & 1-HIT SHIELD"
-			col = Color(1.0, 0.722, 0.302)
+			txt = "AEROGEL ONLINE: THERMAL INSULATION LOCKED"
+			col = Color(0.431, 0.922, 1.0) if _visor_canvas.thermal_mode == "cryo" else Color(1.0, 0.722, 0.302)
+			dur = 1.5
 		"ion_boost":
 			txt = "ION ONLINE: HIGH-LIFT THRUST"
 			col = Color(0.361, 1.0, 0.694)
@@ -434,8 +456,19 @@ func show_powerup_callout(kind: String) -> void:
 	if not txt.is_empty():
 		_visor_canvas.callout_text = txt
 		_visor_canvas.callout_color = col
-		_visor_canvas.callout_duration = 1.6
-		_visor_canvas.callout_timer = 1.6
+		_visor_canvas.callout_duration = dur
+		_visor_canvas.callout_timer = dur
+
+
+func show_thermal_saturation_warning(is_cryo: bool) -> void:
+	if _act_one_hidden or _visor_canvas == null:
+		return
+	_visor_canvas.saturation_pulse = 1.0
+	if _visor_canvas.callout_timer <= 0.05:
+		_visor_canvas.callout_text = "CRYO SATURATION • HULL DRAIN" if is_cryo else "HEAT SATURATION • HULL DRAIN"
+		_visor_canvas.callout_color = Color(0.486, 0.933, 1.0) if is_cryo else Color(1.0, 0.306, 0.204)
+		_visor_canvas.callout_duration = 1.2
+		_visor_canvas.callout_timer = 1.2
 
 
 func show_gyro_deflect_flash() -> void:

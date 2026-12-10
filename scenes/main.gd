@@ -22,6 +22,7 @@ func _ready() -> void:
 	stage.bird.powerup_changed.connect(hud.update_powerups)
 	stage.bird.powerup_collected.connect(hud.show_powerup_callout)
 	stage.bird.gyro_wind_deflected.connect(hud.show_gyro_deflect_flash)
+	stage.bird.thermal_saturation_pulse.connect(hud.show_thermal_saturation_warning)
 	stage.score_changed.connect(hud.update_score)
 	stage.stage_progress_changed.connect(hud.update_stage_progress)
 	stage.visor_overlay_updated.connect(hud.update_visor_overlay)

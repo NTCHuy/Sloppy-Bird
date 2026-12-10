@@ -9,6 +9,7 @@ signal hull_changed(current_hull: int, max_hull: int)
 signal powerup_changed(active_timers: Dictionary)
 signal powerup_collected(kind: String)
 signal gyro_wind_deflected
+signal thermal_saturation_pulse(is_cryo: bool)
 signal telemetry_updated(telemetry: Dictionary)
 signal bird_defeated
 signal rcs_or_flap_triggered(is_rcs: bool)
@@ -31,14 +32,18 @@ var current_density: float = 0.0
 var current_pressure: float = 0.0
 var current_wind: Vector2 = Vector2.ZERO
 
-# Physics Power-Up timers (Act II+ only)
-const SHIELD_MAX_DURATION := 11.0
+# Physics Power-Up timers & Thermal State (Act II+ only)
+const SHIELD_MAX_DURATION := 12.0
 const GYRO_MAX_DURATION := 10.0
 const ION_MAX_DURATION := 8.5
+const THERMAL_DRAIN_INTERVAL := 3.5
 var shield_timer: float = 0.0
 var gyro_timer: float = 0.0
 var ion_boost_timer: float = 0.0
 var in_vortex_zone: bool = false
+var thermal_mode: String = "none"
+var _thermal_drain_timer: float = 0.0
+var _was_thermally_saturated: bool = false
 var _gyro_deflect_pulse: float = 0.0
 var _gyro_deflect_cooldown: float = 0.0
 var _powerup_emit_accum: float = 0.0
@@ -104,7 +109,10 @@ func _ready() -> void:
 func configure_for_planet(planet_data: Dictionary, _suit_tier: int = 0) -> void:
 	planet = planet_data
 	velocity = Vector2(float(planet.get("cruise_speed", 7.8)), 0.0)
-	heat_level = float(planet.get("ambient_heat", 0.0)) * 0.25
+	thermal_mode = str(planet.get("thermal_mode", "none"))
+	heat_level = 0.0
+	_thermal_drain_timer = 0.0
+	_was_thermally_saturated = false
 	invuln_timer = 0.0
 	shield_timer = 0.0
 	gyro_timer = 0.0
@@ -314,7 +322,9 @@ func apply_powerup(kind: String) -> void:
 	match kind:
 		"aerogel_shield":
 			shield_timer = SHIELD_MAX_DURATION
-			heat_level = maxf(heat_level - 0.55, 0.0)
+			heat_level = 0.0
+			_thermal_drain_timer = 0.0
+			_was_thermally_saturated = false
 		"nanobot_patch":
 			current_hull = mini(current_hull + 1, max_hull)
 			GameState.active_hull = current_hull
@@ -479,39 +489,42 @@ func _step_planetary_physics(delta: float) -> void:
 		take_damage(1.0, false)
 		velocity.y = maxf(velocity.y, float(planet.get("flap_impulse", 7.6)) * 0.65)
 
-	var ambient_h := float(planet.get("ambient_heat", 0.0))
-	if ambient_h <= 0.001:
+	if thermal_mode == "none":
 		heat_level = 0.0
-	elif str(planet.get("id", "")) == "venus":
-		# Venus (~70% reduced heat rate): ~12-15s continuous steep dive to overheat, upper clouds vent heat
-		var dive_rate := maxf(-velocity.y - 1.5, 0.0) * 0.016
-		var lower_furnace := clampf((-0.8 - global_position.y) / 4.2, 0.0, 1.0) * 0.032
-		var drag_heat := clampf(drag_force_n / 360.0, 0.0, 0.018)
-		var heat_gain := dive_rate + lower_furnace + drag_heat
-		var upper_cool := 0.055
-		if global_position.y > 1.2:
-			upper_cool = 0.24 + clampf((global_position.y - 2.4) * 0.10, 0.0, 0.14)
-		if shield_timer > 0.0:
-			heat_gain *= 0.25
-			upper_cool += 0.25
-		heat_level = clampf(heat_level + (heat_gain - upper_cool) * delta, 0.08, 1.0)
-		if heat_level >= 0.98 and shield_timer <= 0.0:
-			if take_damage(0.6, true):
-				heat_level = 0.58
+		_thermal_drain_timer = 0.0
+		_was_thermally_saturated = false
+	elif shield_timer > 0.0:
+		# Bi-directional Aerogel Insulation locks thermal stress at 0% for 12s
+		heat_level = 0.0
+		_thermal_drain_timer = 0.0
+		_was_thermally_saturated = false
 	else:
-		var altitude_heat := clampf((0.0 - global_position.y) / 6.0, 0.0, 1.0) * ambient_h * 0.72
-		var drag_heat := clampf(drag_force_n / 135.0, 0.0, 0.45)
-		var target_heat := clampf(ambient_h * 0.32 + altitude_heat + drag_heat, 0.0, 1.0)
-		if shield_timer > 0.0:
-			target_heat *= 0.25
-		heat_level = move_toward(heat_level, target_heat, delta * (0.28 if target_heat > heat_level else 0.36))
-		if heat_level >= 0.96 and shield_timer <= 0.0:
-			if take_damage(0.6, true):
-				heat_level = 0.55
+		var base_rate := 1.0 / maxf(float(planet.get("thermal_fill_seconds", 20.0)), 1.0)
+		var alt_mult := 1.0
+		if thermal_mode == "heat":
+			if global_position.y < -1.0:
+				alt_mult = lerpf(1.0, 1.24, clampf((-1.0 - global_position.y) / 4.0, 0.0, 1.0))
+			elif global_position.y > 1.5:
+				alt_mult = lerpf(1.0, 0.72, clampf((global_position.y - 1.5) / 4.0, 0.0, 1.0))
+		heat_level = clampf(heat_level + base_rate * alt_mult * delta, 0.0, 1.0)
+		if heat_level >= 0.999:
+			if not _was_thermally_saturated:
+				_was_thermally_saturated = true
+				_thermal_drain_timer = 0.0
+				AudioDirector.play_chime(0, 660.0)
+				thermal_saturation_pulse.emit(thermal_mode == "cryo")
+			_thermal_drain_timer += delta
+			if _thermal_drain_timer >= THERMAL_DRAIN_INTERVAL:
+				_thermal_drain_timer = 0.0
+				take_damage(0.0, true)
+				thermal_saturation_pulse.emit(thermal_mode == "cryo")
+		else:
+			_was_thermally_saturated = false
+			_thermal_drain_timer = 0.0
 
+	# Reserve hypersonic plasma shader strictly for 3D atmospheric re-entry cutscenes (no false subsonic burn)
 	if _suit_state != GameState.SuitState.BARE and _plasma_mat:
-		var live_plasma := maxf(_reentry_heat_override, clampf((heat_level - 0.58) * 1.4, 0.0, 0.75))
-		_plasma_mat.set_shader_parameter("heat_intensity", live_plasma)
+		_plasma_mat.set_shader_parameter("heat_intensity", _reentry_heat_override)
 
 	telemetry_updated.emit({
 		"planet_name": str(planet.get("name", "Earth")),
@@ -521,6 +534,8 @@ func _step_planetary_physics(delta: float) -> void:
 		"density": current_density,
 		"drag_n": drag_force_n,
 		"heat": maxf(heat_level, clampf(_reentry_heat_override, 0.0, 1.0)),
+		"thermal_mode": thermal_mode,
+		"thermal_saturated": (heat_level >= 0.999 and shield_timer <= 0.0),
 		"speed": velocity.length(),
 		"wind": current_wind,
 		"airless": is_airless,
