@@ -1,8 +1,10 @@
 class_name PlanetStage
 extends Node3D
-## Unified Single-3D-Scene Planetary World for Sloppy Bird.
-## Gameplay (Z=0 plane) and 3D cutscenes share the exact same curved planet horizon,
-## atmospheric scattering halo, volumetric cloud layers, rings, starfield, lighting, and character rig.
+## Unified Single-3D-Scene World for Sloppy Bird.
+## Chapter 1 (Earth — Coastal Cliffs) renders a vibrant flat-vector-in-3D coastline:
+## layered parallax hills, turquoise ocean, geometric sea stacks, rotating white wind
+## turbines, stylized clouds, and a warm sky gradient shader.
+## Act II/III planetary worlds remain wired for F12 debug testing.
 
 signal stage_progress_changed(progress: float, in_boss: bool, boss_name: String, boss_phase: int, boss_progress: float)
 signal stage_cleared(planet_id: String, score: int, has_next: bool)
@@ -23,18 +25,25 @@ var bird: SloppyBird
 var boss: BossEntity
 
 var current_planet: Dictionary = {}
-var current_planet_id: String = "moon"
+var current_planet_id: String = "earth"
 var is_running_stage: bool = false
 var in_boss_phase: bool = false
 var score: int = 0
 var _stage_start_x: float = 0.0
-var _next_obstacle_x: float = 16.0
+var _next_obstacle_x: float = 18.0
 var _next_powerup_x: float = 28.0
 var _finale_spawned: bool = false
 var _rng := RandomNumberGenerator.new()
 
-# Seamless 3D world scenery
-var _world_backdrop: Node3D
+# Coastal Cliffs (Earth Act I) flat-vector 3D backdrop
+var _coastal_world: Node3D
+var _hill_layers: Array[Dictionary] = []
+var _coastal_clouds: Array[Node3D] = []
+var _breeze_ribbons: Array[MeshInstance3D] = []
+var _turbine_rotors: Array[Node3D] = []
+
+# Space / Outer-Planet backdrop (Act II/III via F12)
+var _space_world: Node3D
 var _planet_mesh: MeshInstance3D
 var _planet_mat: ShaderMaterial
 var _atmo_mesh: MeshInstance3D
@@ -42,8 +51,10 @@ var _atmo_mat: ShaderMaterial
 var _ring_mesh: MeshInstance3D
 var _distant_earth: MeshInstance3D
 var _lunar_launchpad: Node3D
-var _cloud_nodes: Array[Node3D] = []
+var _space_clouds: Array[Node3D] = []
 var _wind_ribbons: Array[MeshInstance3D] = []
+
+# Gameplay entities
 var _obstacles: Array[Dictionary] = []
 var _powerups: Array[Dictionary] = []
 var _finale_rings: Array[Dictionary] = []
@@ -61,7 +72,8 @@ func _ready() -> void:
 	boss.visible = false
 	add_child(boss)
 
-	_build_3d_planetary_environment()
+	_build_coastal_cliffs_environment()
+	_build_space_planetary_environment()
 	_build_ghost_trajectory_arc()
 
 	cinema.setup(camera, bird)
@@ -71,8 +83,7 @@ func _ready() -> void:
 	boss.ring_resonated.connect(_on_boss_ring_resonated)
 	boss.boss_calmed.connect(_on_boss_calmed)
 
-	apply_planet_environment("moon")
-	cinema.set_title_orbit()
+	start_title_backdrop()
 
 
 func start_title_backdrop() -> void:
@@ -80,7 +91,8 @@ func start_title_backdrop() -> void:
 	in_boss_phase = false
 	_clear_dynamic_objects()
 	boss.visible = false
-	apply_planet_environment("moon")
+	apply_planet_environment("earth")
+	bird.configure_for_planet(PlanetsData.get_planet("earth"), 0)
 	cinema.set_title_orbit()
 
 
@@ -99,7 +111,7 @@ func launch_planet(planet_id: String, mode: GameState.LaunchMode) -> void:
 	apply_planet_environment(planet_id)
 	var suit_tier := GameState.get_suit_tier_for_planet(planet_id)
 	bird.configure_for_planet(current_planet, suit_tier)
-	bird.global_position = Vector3(0.0, 0.8, 0.0)
+	bird.global_position = Vector3(0.0, 1.0, 0.0)
 	_stage_start_x = 0.0
 	_next_obstacle_x = 18.0
 	_next_powerup_x = 29.0
@@ -119,14 +131,13 @@ func launch_planet(planet_id: String, mode: GameState.LaunchMode) -> void:
 			if bool(current_planet.get("has_boss", false)):
 				_begin_boss_encounter()
 			else:
-				# Non-boss chapters jump directly to their set-piece finale!
-				bird.global_position = Vector3(float(current_planet.get("stage_distance", 140.0)) - 22.0, 0.8, 0.0)
+				bird.global_position = Vector3(float(current_planet.get("stage_distance", 165.0)) - 22.0, 1.0, 0.0)
 				_stage_start_x = 0.0
 				_next_obstacle_x = bird.global_position.x + 999.0
 				cinema.play_stage_intro(current_planet)
 		_:
 			_lunar_launchpad.visible = (planet_id == "moon")
-			if planet_id == "moon":
+			if GameState.is_act_one(planet_id) or planet_id == "moon":
 				cinema.play_stage_intro(current_planet)
 			else:
 				cinema.play_reentry_burn(current_planet)
@@ -142,75 +153,67 @@ func retry_current_stage(from_boss_checkpoint: bool) -> void:
 func apply_planet_environment(planet_id: String) -> void:
 	current_planet_id = planet_id
 	current_planet = PlanetsData.get_planet(planet_id)
+	var is_earth := (planet_id == "earth")
 
-	# 1. Sky & Volumetric Glow (Sky: Children of the Light palette)
+	_coastal_world.visible = is_earth
+	_space_world.visible = not is_earth
+
+	# Update Sky Gradient ShaderMaterial
 	var env := world_env.environment
-	if env and env.sky and env.sky.sky_material is ProceduralSkyMaterial:
-		var sm := env.sky.sky_material as ProceduralSkyMaterial
-		sm.sky_top_color = current_planet.get("sky_top", Color(0.05, 0.1, 0.25))
-		sm.sky_horizon_color = current_planet.get("sky_horizon", Color(0.95, 0.65, 0.4))
-		sm.ground_bottom_color = current_planet.get("planet_secondary", Color(0.1, 0.1, 0.15))
-		sm.ground_horizon_color = current_planet.get("sky_horizon", Color(0.95, 0.65, 0.4))
-		sm.sky_curve = 0.22
+	if env and env.sky and env.sky.sky_material is ShaderMaterial:
+		var sm := env.sky.sky_material as ShaderMaterial
+		sm.set_shader_parameter("zenith_color", current_planet.get("sky_top", Color(0.14, 0.42, 0.80)))
+		sm.set_shader_parameter("mid_sky_color", current_planet.get("sky_mid", Color(0.42, 0.77, 0.90)))
+		sm.set_shader_parameter("horizon_color", current_planet.get("sky_horizon", Color(1.0, 0.75, 0.48)))
+		sm.set_shader_parameter("ground_color", Color(0.11, 0.53, 0.74) if is_earth else current_planet.get("planet_secondary", Color(0.08, 0.1, 0.16)))
+		sm.set_shader_parameter("sun_color", current_planet.get("sun_color", Color(1.0, 0.96, 0.82)))
+		sm.set_shader_parameter("starfield_strength", 1.0 if bool(current_planet.get("airless", false)) else 0.0)
 	if env:
-		env.ambient_light_color = current_planet.get("ambient_color", Color(0.4, 0.5, 0.7))
-		env.ambient_light_energy = 0.75 if not bool(current_planet.get("airless", false)) else 0.35
+		env.ambient_light_color = current_planet.get("ambient_color", Color(0.62, 0.76, 0.92))
+		env.ambient_light_energy = 0.78 if not bool(current_planet.get("airless", false)) else 0.38
 
-	sun_light.light_color = current_planet.get("sun_color", Color(1.0, 0.92, 0.78))
-	sun_light.light_energy = float(current_planet.get("sun_energy", 2.4))
+	sun_light.light_color = current_planet.get("sun_color", Color(1.0, 0.94, 0.78))
+	sun_light.light_energy = float(current_planet.get("sun_energy", 1.9))
 
-	# 2. Stylized Curved Planet Horizon Shader & Atmosphere Limb Shader
-	var is_gas := planet_id in ["jupiter", "saturn", "uranus", "neptune"]
-	if _planet_mat:
-		_planet_mat.set_shader_parameter("primary_color", current_planet.get("planet_primary", Color.WHITE))
-		_planet_mat.set_shader_parameter("secondary_color", current_planet.get("planet_secondary", Color.GRAY))
-		_planet_mat.set_shader_parameter("accent_color", current_planet.get("planet_accent", Color.WHITE))
-		_planet_mat.set_shader_parameter("atmosphere_tint", current_planet.get("atmo_color", Color.CYAN))
-		_planet_mat.set_shader_parameter("banding_strength", 0.82 if is_gas else 0.16)
-		_planet_mat.set_shader_parameter("cloud_cover", float(current_planet.get("cloud_density", 0.4)))
-		_planet_mat.set_shader_parameter("atmo_rim_strength", float(current_planet.get("atmo_intensity", 1.0)))
+	if not is_earth:
+		var is_gas := planet_id in ["jupiter", "saturn", "uranus", "neptune"]
+		if _planet_mat:
+			_planet_mat.set_shader_parameter("primary_color", current_planet.get("planet_primary", Color.WHITE))
+			_planet_mat.set_shader_parameter("secondary_color", current_planet.get("planet_secondary", Color.GRAY))
+			_planet_mat.set_shader_parameter("accent_color", current_planet.get("planet_accent", Color.WHITE))
+			_planet_mat.set_shader_parameter("atmosphere_tint", current_planet.get("atmo_color", Color.CYAN))
+			_planet_mat.set_shader_parameter("banding_strength", 0.82 if is_gas else 0.16)
+			_planet_mat.set_shader_parameter("cloud_cover", float(current_planet.get("cloud_density", 0.4)))
+			_planet_mat.set_shader_parameter("atmo_rim_strength", float(current_planet.get("atmo_intensity", 1.0)))
+		if _atmo_mat:
+			_atmo_mat.set_shader_parameter("atmosphere_color", current_planet.get("atmo_color", Color.CYAN))
+			_atmo_mat.set_shader_parameter("sunset_color", current_planet.get("sky_horizon", Color(1.0, 0.65, 0.35)))
+			_atmo_mat.set_shader_parameter("intensity", float(current_planet.get("atmo_intensity", 1.0)))
+		if _ring_mesh:
+			var has_rings := bool(current_planet.get("has_rings", false))
+			_ring_mesh.visible = has_rings
+			if has_rings:
+				var tilt := deg_to_rad(float(current_planet.get("axial_tilt_deg", 26.7)))
+				_ring_mesh.rotation = Vector3(0.32, 0.0, tilt * 0.45)
+		if _distant_earth:
+			_distant_earth.visible = (planet_id == "moon")
+		if _lunar_launchpad:
+			_lunar_launchpad.visible = (planet_id == "moon")
 
-	if _atmo_mat:
-		_atmo_mat.set_shader_parameter("atmosphere_color", current_planet.get("atmo_color", Color.CYAN))
-		_atmo_mat.set_shader_parameter("sunset_color", current_planet.get("sky_horizon", Color(1.0, 0.65, 0.35)))
-		_atmo_mat.set_shader_parameter("intensity", float(current_planet.get("atmo_intensity", 1.0)))
-
-	# 3. Rings (Saturn / Uranus) & Sunlit Distant Earth (Moon Prologue)
-	if _ring_mesh:
-		var has_rings := bool(current_planet.get("has_rings", false))
-		_ring_mesh.visible = has_rings
-		if has_rings:
-			var tilt := deg_to_rad(float(current_planet.get("axial_tilt_deg", 26.7)))
-			_ring_mesh.rotation = Vector3(0.32, 0.0, tilt * 0.45)
-			if _ring_mesh.material_override is StandardMaterial3D:
-				var rm := _ring_mesh.material_override as StandardMaterial3D
-				var rc: Color = current_planet.get("ring_color_inner", Color(0.95, 0.88, 0.72, 0.65))
-				rm.albedo_color = rc
-				rm.emission = Color(rc.r, rc.g, rc.b)
-
-	if _distant_earth:
-		_distant_earth.visible = (planet_id == "moon")
-	if _lunar_launchpad:
-		_lunar_launchpad.visible = (planet_id == "moon")
-
-	# 4. Update Volumetric Cloud Layers & Wind-Shear Ribbons
-	var c_density := float(current_planet.get("cloud_density", 0.0))
-	var c_col: Color = current_planet.get("cloud_color", Color(1.0, 0.94, 0.86, 0.8))
-	for cn in _cloud_nodes:
-		cn.visible = c_density > 0.05
-		for child in cn.get_children():
-			if child is MeshInstance3D and child.material_override is StandardMaterial3D:
-				var cm := child.material_override as StandardMaterial3D
-				cm.albedo_color = Color(c_col.r, c_col.g, c_col.b, clampf(c_col.a * c_density, 0.0, 0.92))
-				cm.emission = Color(c_col.r, c_col.g, c_col.b)
-
-	var has_wind := not (current_planet.get("wind_shear_layers", []) as Array).is_empty()
-	for wr in _wind_ribbons:
-		wr.visible = has_wind
+		var c_density := float(current_planet.get("cloud_density", 0.0))
+		var c_col: Color = current_planet.get("cloud_color", Color(1.0, 0.94, 0.86, 0.8))
+		for cn in _space_clouds:
+			cn.visible = c_density > 0.05
+			for child in cn.get_children():
+				if child is MeshInstance3D and child.material_override is StandardMaterial3D:
+					var cm := child.material_override as StandardMaterial3D
+					cm.albedo_color = Color(c_col.r, c_col.g, c_col.b, clampf(c_col.a * c_density, 0.0, 0.92))
+		var has_wind := not (current_planet.get("wind_shear_layers", []) as Array).is_empty()
+		for wr in _wind_ribbons:
+			wr.visible = has_wind
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	# Hold-to-Skip during cinematics (any touch or skip action)
 	if cinema.mode != CinemaDirector.Mode.GAMEPLAY and cinema.mode != CinemaDirector.Mode.TITLE_ORBIT:
 		if event is InputEventScreenTouch:
 			cinema.set_skip_held(event.pressed)
@@ -223,9 +226,6 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not is_running_stage or not bird.is_gameplay_active:
 		return
 
-	# Adaptive Touch Zones:
-	# - Atmospheric worlds: tap anywhere to flap
-	# - Airless Moon: right half = RCS upward/forward, left half = RCS counter-thrust/brake
 	if event is InputEventScreenTouch and event.pressed:
 		_handle_pointer_tap(event.position.x)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
@@ -245,10 +245,17 @@ func _handle_pointer_tap(screen_x: float) -> void:
 
 
 func _process(delta: float) -> void:
-	# Keep curved planetary horizon and distant sky anchored smoothly under Sloppy Bird
-	if _world_backdrop:
-		_world_backdrop.global_position.x = bird.global_position.x
-	_update_parallax_clouds(delta)
+	# Rotate all minimalist white wind turbine blades cleanly
+	for rotor in _turbine_rotors:
+		if is_instance_valid(rotor):
+			rotor.rotation.z -= delta * 2.1
+
+	if _coastal_world.visible:
+		_coastal_world.global_position.x = bird.global_position.x
+		_update_coastal_parallax(delta)
+	if _space_world.visible:
+		_space_world.global_position.x = bird.global_position.x
+		_update_space_parallax(delta)
 
 	if not is_running_stage:
 		_set_ghost_arc_visible(false)
@@ -260,25 +267,23 @@ func _process(delta: float) -> void:
 		boss.step_boss(delta, bird)
 		return
 
-	# Normal stage progression along Z=0 flight lane
 	var dist := maxf(bird.global_position.x - _stage_start_x, 0.0)
-	var target_dist := float(current_planet.get("stage_distance", 150.0))
+	var target_dist := float(current_planet.get("stage_distance", 165.0))
 	var progress := clampf(dist / target_dist, 0.0, 1.0)
 	stage_progress_changed.emit(progress, false, "", 0, 0.0)
 
-	# Stream calibrated obstacles & physics power-ups ahead of the bird
 	if dist < target_dist - 16.0:
 		while _next_obstacle_x < bird.global_position.x + 30.0:
 			_spawn_obstacle_pair(_next_obstacle_x)
-			_next_obstacle_x += float(current_planet.get("obstacle_spacing", 11.0))
-		if _next_powerup_x < bird.global_position.x + 26.0:
+			_next_obstacle_x += float(current_planet.get("obstacle_spacing", 12.2))
+		# Act I has zero equipment / power-ups; Act II+ spawns physics power-ups
+		if not GameState.is_act_one(current_planet_id) and _next_powerup_x < bird.global_position.x + 26.0:
 			_spawn_powerup(_next_powerup_x)
 			_next_powerup_x += _rng.randf_range(26.0, 38.0)
 
 	_update_obstacles()
 	_update_powerups(delta)
 
-	# Trigger Boss or Set-Piece Finale when stage distance is reached!
 	if dist >= target_dist - 14.0 and not _finale_spawned:
 		_finale_spawned = true
 		if bool(current_planet.get("has_boss", false)):
@@ -318,20 +323,17 @@ func _on_cutscene_finished(kind: String) -> void:
 			boss.visible = false
 			cinema.play_orbital_escape(current_planet)
 		"orbital_escape":
-			var next_id := PlanetsData.get_next_planet_id(current_planet_id)
 			GameState.mark_planet_completed(current_planet_id, score)
-			if next_id != "":
-				# Seamless interplanetary transit into next world!
+			var next_id := PlanetsData.get_next_planet_id(current_planet_id)
+			if next_id != "" and GameState.is_planet_unlocked(next_id):
 				var next_p := PlanetsData.get_planet(next_id)
 				apply_planet_environment(next_id)
 				bird.configure_for_planet(next_p, GameState.get_suit_tier_for_planet(next_id))
 				AudioDirector.set_planet_soundscape(next_id)
 				cinema.play_interplanetary_transit(next_p)
 			else:
-				# Act III Finale completed (Neptune cleared) -> show Act IV / Final Act Coming Soon roadmap!
 				stage_cleared.emit(current_planet_id, score, false)
 		"interplanetary_transit":
-			# Launch straight into the hypersonic atmospheric re-entry burn of the next planet!
 			launch_planet(current_planet_id, GameState.LaunchMode.CINEMA_REENTRY)
 
 
@@ -356,43 +358,32 @@ func _on_boss_calmed() -> void:
 
 func _on_bird_defeated() -> void:
 	is_running_stage = false
-	cinema.trigger_shake(0.28)
+	cinema.trigger_shake(0.24)
 	stage_failed.emit(current_planet_id, GameState.checkpoint_at_boss)
 
 
 func _spawn_obstacle_pair(x_pos: float) -> void:
-	var gap_h := float(current_planet.get("gap_height", 4.1))
-	var gap_y := _rng.randf_range(-2.2, 2.7)
+	var gap_h := float(current_planet.get("gap_height", 4.5))
+	var gap_y := _rng.randf_range(-1.8, 2.4)
 	var half_gap := gap_h * 0.5
+
+	if current_planet_id == "earth":
+		_spawn_earth_coastal_obstacle(x_pos, gap_y, half_gap)
+		return
+
 	var pillar_h := 11.0
 	var top_y := gap_y + half_gap + pillar_h * 0.5
 	var bot_y := gap_y - half_gap - pillar_h * 0.5
-
 	var col_primary: Color = current_planet.get("planet_primary", Color(0.5, 0.5, 0.6))
 	var col_accent: Color = current_planet.get("planet_accent", Color(0.95, 0.85, 0.7))
 
-	var top_mesh := _make_obstacle_pillar(pillar_h, col_primary, col_accent)
+	var top_mesh := _make_space_pillar(pillar_h, col_primary, col_accent)
 	top_mesh.position = Vector3(x_pos, top_y, 0.0)
 	add_child(top_mesh)
 
-	var bot_mesh := _make_obstacle_pillar(pillar_h, col_primary, col_accent)
+	var bot_mesh := _make_space_pillar(pillar_h, col_primary, col_accent)
 	bot_mesh.position = Vector3(x_pos, bot_y, 0.0)
 	add_child(bot_mesh)
-
-	# Subtle Sky-inspired golden chime mote suspended in the safe gap
-	var guide := MeshInstance3D.new()
-	var gs := SphereMesh.new()
-	gs.radius = 0.22
-	gs.height = 0.44
-	guide.mesh = gs
-	var gmat := StandardMaterial3D.new()
-	gmat.albedo_color = Color(1.0, 0.94, 0.68)
-	gmat.emission_enabled = true
-	gmat.emission = Color(1.0, 0.86, 0.45)
-	gmat.emission_energy_multiplier = 1.9
-	guide.material_override = gmat
-	guide.position = Vector3(x_pos, gap_y, 0.0)
-	add_child(guide)
 
 	_obstacles.append({
 		"x": x_pos,
@@ -400,25 +391,156 @@ func _spawn_obstacle_pair(x_pos: float) -> void:
 		"half_gap": half_gap,
 		"top": top_mesh,
 		"bot": bot_mesh,
-		"guide": guide,
+		"guide": null,
 		"scored": false,
 	})
 
 
-func _make_obstacle_pillar(height: float, primary: Color, accent: Color) -> MeshInstance3D:
+func _spawn_earth_coastal_obstacle(x_pos: float, gap_y: float, half_gap: float) -> void:
+	## Flat-vector Chapter 1 coastal landmarks: geometric sea stacks + rotating white wind turbines.
+	var sea_y := -6.2
+	var bot_top_y := gap_y - half_gap
+	var stack_h := maxf(bot_top_y - sea_y, 1.4)
+	var bot_root := _make_coastal_sea_stack(stack_h)
+	bot_root.position = Vector3(x_pos, sea_y + stack_h * 0.5, 0.0)
+	add_child(bot_root)
+
+	# Upper obstacle: alternate between a high minimalist white wind turbine or geometric sky cliff arch
+	var top_bot_y := gap_y + half_gap
+	var top_root: Node3D
+	if _rng.randf() < 0.6:
+		top_root = _make_inverted_coastal_turbine(top_bot_y)
+	else:
+		var arch_h := maxf(8.5 - top_bot_y, 1.4)
+		top_root = _make_coastal_arch_pillar(arch_h)
+		top_root.position = Vector3(x_pos, top_bot_y + arch_h * 0.5, 0.0)
+	if top_root.get_parent() == null:
+		top_root.position.x = x_pos
+		add_child(top_root)
+
+	_obstacles.append({
+		"x": x_pos,
+		"gap_y": gap_y,
+		"half_gap": half_gap,
+		"top": top_root,
+		"bot": bot_root,
+		"guide": null,
+		"scored": false,
+	})
+
+
+func _make_coastal_sea_stack(height: float) -> Node3D:
+	var root := Node3D.new()
+	var rock := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.88
+	cyl.bottom_radius = 1.28
+	cyl.height = height
+	cyl.radial_segments = 6 # Crisp flat-vector hexagonal silhouette
+	rock.mesh = cyl
+	rock.material_override = _make_flat_toon_mat(Color(0.86, 0.62, 0.42), 0.35)
+	root.add_child(rock)
+
+	# Lush emerald grass cap
+	var cap := MeshInstance3D.new()
+	var cap_c := CylinderMesh.new()
+	cap_c.top_radius = 0.94
+	cap_c.bottom_radius = 0.92
+	cap_c.height = 0.32
+	cap_c.radial_segments = 6
+	cap.mesh = cap_c
+	cap.position = Vector3(0.0, height * 0.5 - 0.14, 0.0)
+	cap.material_override = _make_flat_toon_mat(Color(0.24, 0.72, 0.46), 0.45)
+	root.add_child(cap)
+
+	# Crisp white sea-foam collar at ocean waterline
+	var foam := MeshInstance3D.new()
+	var fc := CylinderMesh.new()
+	fc.top_radius = 1.38
+	fc.bottom_radius = 1.44
+	fc.height = 0.14
+	fc.radial_segments = 10
+	foam.mesh = fc
+	foam.position = Vector3(0.0, -height * 0.5 + 0.08, 0.0)
+	foam.material_override = _make_unshaded_mat(Color(0.95, 0.99, 1.0, 0.92))
+	root.add_child(foam)
+	return root
+
+
+func _make_coastal_arch_pillar(height: float) -> Node3D:
+	var root := Node3D.new()
+	var rock := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 1.18
+	cyl.bottom_radius = 0.82
+	cyl.height = height
+	cyl.radial_segments = 6
+	rock.mesh = cyl
+	rock.material_override = _make_flat_toon_mat(Color(0.82, 0.56, 0.38), 0.35)
+	root.add_child(rock)
+	return root
+
+
+func _make_inverted_coastal_turbine(hub_y: float) -> Node3D:
+	var root := Node3D.new()
+	var mast_h := maxf(8.5 - hub_y, 2.0)
+	root.position = Vector3(0.0, hub_y, 0.0)
+
+	var white_mat := _make_flat_toon_mat(Color(0.96, 0.98, 1.0), 0.45)
+	var mast := MeshInstance3D.new()
+	var mcyl := CylinderMesh.new()
+	mcyl.top_radius = 0.28
+	mcyl.bottom_radius = 0.18
+	mcyl.height = mast_h
+	mcyl.radial_segments = 10
+	mast.mesh = mcyl
+	mast.position = Vector3(0.0, mast_h * 0.5, 0.0)
+	mast.material_override = white_mat
+	root.add_child(mast)
+
+	var hub := _make_wind_turbine_rotor(1.45, white_mat)
+	hub.position = Vector3(0.0, 0.25, 0.24)
+	root.add_child(hub)
+	return root
+
+
+func _make_wind_turbine_rotor(blade_len: float, mat: Material) -> Node3D:
+	var hub := Node3D.new()
+	var nose := MeshInstance3D.new()
+	var ns := SphereMesh.new()
+	ns.radius = 0.14 * (blade_len / 1.45)
+	ns.height = ns.radius * 2.0
+	nose.mesh = ns
+	nose.material_override = mat
+	hub.add_child(nose)
+
+	for i in range(3):
+		var blade_pivot := Node3D.new()
+		blade_pivot.rotation.z = float(i) * (TAU / 3.0)
+		hub.add_child(blade_pivot)
+
+		var blade := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3(0.14 * (blade_len / 1.45), blade_len, 0.04)
+		blade.mesh = box
+		blade.position = Vector3(0.0, blade_len * 0.5, 0.0)
+		blade.material_override = mat
+		blade_pivot.add_child(blade)
+
+	_turbine_rotors.append(hub)
+	return hub
+
+
+func _make_space_pillar(height: float, primary: Color, accent: Color) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 0.78
 	cyl.bottom_radius = 0.92
 	cyl.height = height
-	cyl.radial_segments = 12
+	cyl.radial_segments = 10
 	mi.mesh = cyl
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = primary.darkened(0.18)
-	mat.roughness = 0.72
-	mat.emission_enabled = true
-	mat.emission = accent * 0.25
-	mat.emission_energy_multiplier = 0.45
+	var mat := _make_flat_toon_mat(primary.darkened(0.15), 0.4)
+	mat.emission = accent * 0.18
 	mi.material_override = mat
 	return mi
 
@@ -447,12 +569,7 @@ func _spawn_powerup(x_pos: float) -> void:
 	oct.radial_segments = 8
 	oct.rings = 4
 	node.mesh = oct
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = col
-	mat.emission_enabled = true
-	mat.emission = col
-	mat.emission_energy_multiplier = 1.8
-	node.material_override = mat
+	node.material_override = _make_unshaded_mat(col)
 	var y_pos := _rng.randf_range(-2.4, 3.2)
 	node.position = Vector3(x_pos, y_pos, 0.0)
 	add_child(node)
@@ -466,8 +583,7 @@ func _spawn_powerup(x_pos: float) -> void:
 
 
 func _spawn_set_piece_finale(start_x: float) -> void:
-	## Set-piece finales for Moon (Orbital Launch Ring), Earth (Thermal Ascent), Uranus (Tilted Crosswind Slalom).
-	var ftype := str(current_planet.get("finale_type", "lunar_launch_ring"))
+	var ftype := str(current_planet.get("finale_type", "thermal_ascent"))
 	var ring_count := 1 if ftype == "lunar_launch_ring" else 3
 	for i in range(ring_count):
 		var ring := MeshInstance3D.new()
@@ -476,15 +592,11 @@ func _spawn_set_piece_finale(start_x: float) -> void:
 		torus.outer_radius = 1.92
 		ring.mesh = torus
 		ring.rotation = Vector3(0.0, PI * 0.5, 0.0)
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(1.0, 0.92, 0.62)
-		mat.emission_enabled = true
-		mat.emission = Color(1.0, 0.84, 0.40)
-		mat.emission_energy_multiplier = 2.4
+		var mat := _make_unshaded_mat(Color(1.0, 0.92, 0.56))
 		ring.material_override = mat
 		var ry := 0.5
 		if ftype == "thermal_ascent":
-			ry = -1.6 + float(i) * 1.9
+			ry = -1.2 + float(i) * 1.5
 		elif ftype == "tilted_crosswind_slalom":
 			ry = 2.4 if i % 2 == 0 else -1.8
 		ring.position = Vector3(start_x + float(i) * 9.5, ry, 0.0)
@@ -495,7 +607,7 @@ func _spawn_set_piece_finale(start_x: float) -> void:
 func _update_obstacles() -> void:
 	var bx := bird.global_position.x
 	var by := bird.global_position.y
-	var bird_r := 0.44
+	var bird_r := 0.42
 	var idx := _obstacles.size() - 1
 	while idx >= 0:
 		var ob: Dictionary = _obstacles[idx]
@@ -508,11 +620,8 @@ func _update_obstacles() -> void:
 			score += 10
 			score_changed.emit(score)
 			AudioDirector.play_chime()
-			if is_instance_valid(ob["guide"]):
-				ob["guide"].visible = false
 
-		# Generous kid-friendly collision check against top/bottom pillars
-		if absf(bx - ox) < 0.82 + bird_r:
+		if absf(bx - ox) < 0.80 + bird_r:
 			if by + bird_r > gy + hg:
 				if bird.take_damage(-1.0, false):
 					cinema.trigger_shake(0.18)
@@ -522,7 +631,7 @@ func _update_obstacles() -> void:
 
 		if ox < bx - 16.0:
 			for key in ["top", "bot", "guide"]:
-				if is_instance_valid(ob[key]):
+				if ob[key] != null and is_instance_valid(ob[key]):
 					ob[key].queue_free()
 			_obstacles.remove_at(idx)
 		idx -= 1
@@ -579,12 +688,148 @@ func _update_finale_rings(delta: float) -> void:
 		cinema.play_orbital_escape(current_planet)
 
 
-func _build_3d_planetary_environment() -> void:
-	_world_backdrop = Node3D.new()
-	_world_backdrop.name = "PlanetaryBackdrop"
-	add_child(_world_backdrop)
+func _build_coastal_cliffs_environment() -> void:
+	_coastal_world = Node3D.new()
+	_coastal_world.name = "CoastalCliffsBackdrop"
+	add_child(_coastal_world)
 
-	# 1. Giant curved planetary horizon sphere beneath the flight lane
+	# 1. Flat-Shaded Turquoise Ocean Plane + Distant Golden Horizon Shimmer
+	var sea := MeshInstance3D.new()
+	var splane := PlaneMesh.new()
+	splane.size = Vector2(220.0, 110.0)
+	sea.mesh = splane
+	sea.position = Vector3(0.0, -6.2, -32.0)
+	sea.material_override = _make_unshaded_mat(Color(0.11, 0.53, 0.74))
+	_coastal_world.add_child(sea)
+
+	var horizon_bar := MeshInstance3D.new()
+	var hplane := PlaneMesh.new()
+	hplane.size = Vector2(220.0, 12.0)
+	horizon_bar.mesh = hplane
+	horizon_bar.position = Vector3(0.0, -6.16, -68.0)
+	horizon_bar.material_override = _make_unshaded_mat(Color(0.56, 0.85, 0.90))
+	_coastal_world.add_child(horizon_bar)
+
+	# 2. Three Layered Flat-Shaded Parallax Hill Ridges (no noisy textures)
+	var ridge_specs := [
+		{"z": -44.0, "y": -6.2, "col": Color(0.46, 0.64, 0.84), "amp": 7.5, "freq": 0.08, "speed": 0.08, "turbines": false},
+		{"z": -28.0, "y": -6.2, "col": Color(0.22, 0.60, 0.56), "amp": 5.4, "freq": 0.12, "speed": 0.20, "turbines": false},
+		{"z": -15.0, "y": -6.2, "col": Color(0.17, 0.54, 0.42), "amp": 3.8, "freq": 0.16, "speed": 0.38, "turbines": true},
+	]
+	var tile_w := 96.0
+	var turbine_mat := _make_flat_toon_mat(Color(0.97, 0.98, 1.0), 0.45)
+
+	for spec in ridge_specs:
+		var tiles: Array[Node3D] = []
+		var rmesh := _build_ridge_mesh(tile_w, float(spec["amp"]), float(spec["freq"]))
+		var rmat := _make_unshaded_mat(spec["col"])
+		for t_idx in range(2):
+			var holder := Node3D.new()
+			holder.position = Vector3((float(t_idx) - 0.5) * tile_w, float(spec["y"]), float(spec["z"]))
+			var mi := MeshInstance3D.new()
+			mi.mesh = rmesh
+			mi.material_override = rmat
+			holder.add_child(mi)
+
+			if bool(spec["turbines"]):
+				for tx in [-28.0, -4.0, 22.0]:
+					var ty := _sample_ridge_height(tx, float(spec["amp"]), float(spec["freq"]))
+					var turb := _make_background_wind_turbine(turbine_mat)
+					turb.position = Vector3(tx, ty - 0.15, 0.2)
+					holder.add_child(turb)
+
+			_coastal_world.add_child(holder)
+			tiles.append(holder)
+		_hill_layers.append({"tiles": tiles, "width": tile_w, "speed": float(spec["speed"])})
+
+	# 3. Crisp Flat-Vector Coastal Clouds
+	var cloud_mat := _make_unshaded_mat(Color(1.0, 0.97, 0.92, 0.94))
+	for i in range(10):
+		var cnode := Node3D.new()
+		cnode.position = Vector3(
+			-34.0 + float(i) * 7.6,
+			_rng.randf_range(2.2, 6.2),
+			_rng.randf_range(-24.0, -10.0)
+		)
+		for p in range(3):
+			var puff := MeshInstance3D.new()
+			var sph := SphereMesh.new()
+			sph.radius = _rng.randf_range(1.1, 1.9)
+			sph.height = sph.radius * 1.15
+			puff.mesh = sph
+			puff.position = Vector3(float(p - 1) * 1.35, 0.15 if p == 1 else -0.1, 0.0)
+			puff.scale = Vector3(1.45, 0.68, 0.55)
+			puff.material_override = cloud_mat
+			cnode.add_child(puff)
+		_coastal_world.add_child(cnode)
+		_coastal_clouds.append(cnode)
+
+	# 4. Soft Translucent Sea Breeze Streaks
+	var breeze_mat := _make_unshaded_mat(Color(1.0, 0.98, 0.92, 0.28))
+	for i in range(6):
+		var b := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3(4.5, 0.045, 0.04)
+		b.mesh = box
+		b.material_override = breeze_mat
+		b.position = Vector3(_rng.randf_range(-16.0, 22.0), -2.2 + float(i) * 1.3, -2.5)
+		_coastal_world.add_child(b)
+		_breeze_ribbons.append(b)
+
+
+func _make_background_wind_turbine(mat: Material) -> Node3D:
+	var root := Node3D.new()
+	var mast := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.08
+	cyl.bottom_radius = 0.14
+	cyl.height = 3.2
+	cyl.radial_segments = 8
+	mast.mesh = cyl
+	mast.position = Vector3(0.0, 1.6, 0.0)
+	mast.material_override = mat
+	root.add_child(mast)
+
+	var rotor := _make_wind_turbine_rotor(1.25, mat)
+	rotor.position = Vector3(0.0, 3.18, 0.12)
+	root.add_child(rotor)
+	return root
+
+
+func _sample_ridge_height(x: float, amp: float, freq: float) -> float:
+	return maxf(0.6, amp * (0.55 + 0.45 * sin(x * freq) * cos(x * freq * 0.42)))
+
+
+func _build_ridge_mesh(width: float, amp: float, freq: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var steps := 28
+	var half_w := width * 0.5
+	for i in range(steps):
+		var x0 := lerpf(-half_w, half_w, float(i) / float(steps))
+		var x1 := lerpf(-half_w, half_w, float(i + 1) / float(steps))
+		var y0 := _sample_ridge_height(x0, amp, freq)
+		var y1 := _sample_ridge_height(x1, amp, freq)
+		var b0 := Vector3(x0, -0.5, 0.0)
+		var b1 := Vector3(x1, -0.5, 0.0)
+		var t0 := Vector3(x0, y0, 0.0)
+		var t1 := Vector3(x1, y1, 0.0)
+		st.set_normal(Vector3(0.0, 0.0, 1.0))
+		st.add_vertex(b0)
+		st.add_vertex(t1)
+		st.add_vertex(t0)
+		st.add_vertex(b0)
+		st.add_vertex(b1)
+		st.add_vertex(t1)
+	return st.commit()
+
+
+func _build_space_planetary_environment() -> void:
+	_space_world = Node3D.new()
+	_space_world.name = "PlanetaryBackdrop"
+	_space_world.visible = false
+	add_child(_space_world)
+
 	_planet_mesh = MeshInstance3D.new()
 	var psph := SphereMesh.new()
 	psph.radius = 62.0
@@ -596,9 +841,8 @@ func _build_3d_planetary_environment() -> void:
 	_planet_mat = ShaderMaterial.new()
 	_planet_mat.shader = PLANET_SHADER
 	_planet_mesh.material_override = _planet_mat
-	_world_backdrop.add_child(_planet_mesh)
+	_space_world.add_child(_planet_mesh)
 
-	# 2. Outer Atmospheric Limb Glow Shell
 	_atmo_mesh = MeshInstance3D.new()
 	var asph := SphereMesh.new()
 	asph.radius = 65.2
@@ -610,9 +854,8 @@ func _build_3d_planetary_environment() -> void:
 	_atmo_mat = ShaderMaterial.new()
 	_atmo_mat.shader = ATMO_SHADER
 	_atmo_mesh.material_override = _atmo_mat
-	_world_backdrop.add_child(_atmo_mesh)
+	_space_world.add_child(_atmo_mesh)
 
-	# 3. Shimmering Planetary Ring Plane (Saturn / Uranus)
 	_ring_mesh = MeshInstance3D.new()
 	var rtorus := TorusMesh.new()
 	rtorus.inner_radius = 74.0
@@ -621,18 +864,10 @@ func _build_3d_planetary_environment() -> void:
 	_ring_mesh.mesh = rtorus
 	_ring_mesh.scale = Vector3(1.0, 0.04, 1.0)
 	_ring_mesh.position = _planet_mesh.position
-	var rmat := StandardMaterial3D.new()
-	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	rmat.albedo_color = Color(0.95, 0.88, 0.70, 0.65)
-	rmat.emission_enabled = true
-	rmat.emission = Color(0.95, 0.88, 0.70)
-	rmat.emission_energy_multiplier = 0.65
-	rmat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_ring_mesh.material_override = rmat
+	_ring_mesh.material_override = _make_unshaded_mat(Color(0.95, 0.88, 0.70, 0.65))
 	_ring_mesh.visible = false
-	_world_backdrop.add_child(_ring_mesh)
+	_space_world.add_child(_ring_mesh)
 
-	# 4. Sunlit Distant Earth (visible in the deep-space Moon Prologue & Moon sky!)
 	_distant_earth = MeshInstance3D.new()
 	var esph := SphereMesh.new()
 	esph.radius = 6.4
@@ -647,43 +882,12 @@ func _build_3d_planetary_environment() -> void:
 	emat.set_shader_parameter("atmosphere_tint", Color(0.42, 0.78, 1.0))
 	emat.set_shader_parameter("cloud_cover", 0.65)
 	_distant_earth.material_override = emat
-	_world_backdrop.add_child(_distant_earth)
+	_space_world.add_child(_distant_earth)
 
-	# 5. Starfield Backdrop (crisp twinkling star sprites)
-	var star_mat := StandardMaterial3D.new()
-	star_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	star_mat.albedo_color = Color(0.96, 0.98, 1.0)
-	var star_sphere := SphereMesh.new()
-	star_sphere.radius = 0.16
-	star_sphere.height = 0.32
-	for _i in range(72):
-		var s := MeshInstance3D.new()
-		s.mesh = star_sphere
-		s.material_override = star_mat
-		s.position = Vector3(
-			_rng.randf_range(-65.0, 75.0),
-			_rng.randf_range(-4.0, 42.0),
-			_rng.randf_range(-72.0, -42.0)
-		)
-		var sc := _rng.randf_range(0.45, 1.4)
-		s.scale = Vector3.ONE * sc
-		_world_backdrop.add_child(s)
-
-	# 6. Volumetric Sky-Style Parallax Cloud Clusters
-	for i in range(14):
+	for i in range(12):
 		var cluster := Node3D.new()
-		cluster.position = Vector3(
-			-32.0 + float(i) * 5.8,
-			_rng.randf_range(-4.8, 5.4),
-			_rng.randf_range(-20.0, -7.5)
-		)
-		var cmat := StandardMaterial3D.new()
-		cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		cmat.albedo_color = Color(1.0, 0.92, 0.82, 0.72)
-		cmat.emission_enabled = true
-		cmat.emission = Color(1.0, 0.88, 0.74)
-		cmat.emission_energy_multiplier = 0.35
-		cmat.roughness = 0.9
+		cluster.position = Vector3(-32.0 + float(i) * 6.4, _rng.randf_range(-4.8, 5.4), _rng.randf_range(-20.0, -7.5))
+		var cmat := _make_unshaded_mat(Color(1.0, 0.92, 0.82, 0.72))
 		for p in range(3):
 			var puff := MeshInstance3D.new()
 			var sph := SphereMesh.new()
@@ -694,27 +898,22 @@ func _build_3d_planetary_environment() -> void:
 			puff.scale = Vector3(1.5, 0.65, 0.9)
 			puff.material_override = cmat
 			cluster.add_child(puff)
-		_world_backdrop.add_child(cluster)
-		_cloud_nodes.append(cluster)
+		_space_world.add_child(cluster)
+		_space_clouds.append(cluster)
 
-	# 7. Wind-Shear Visual Stream Ribbons
 	for i in range(6):
 		var rib := MeshInstance3D.new()
 		var box := BoxMesh.new()
 		box.size = Vector3(6.5, 0.06, 0.06)
 		rib.mesh = box
-		var wmat := StandardMaterial3D.new()
-		wmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		wmat.albedo_color = Color(1.0, 1.0, 1.0, 0.22)
-		rib.material_override = wmat
+		rib.material_override = _make_unshaded_mat(Color(1.0, 1.0, 1.0, 0.22))
 		rib.position = Vector3(_rng.randf_range(-16.0, 22.0), -3.2 + float(i) * 1.4, -2.5)
-		_world_backdrop.add_child(rib)
+		_space_world.add_child(rib)
 		_wind_ribbons.append(rib)
 
-	# 8. Tiny 3D Lunar Launchpad (Prologue takeoff site at X=0)
 	_lunar_launchpad = Node3D.new()
 	_lunar_launchpad.position = Vector3(0.0, -3.0, 0.0)
+	_lunar_launchpad.visible = false
 	add_child(_lunar_launchpad)
 	var pad := MeshInstance3D.new()
 	var pcyl := CylinderMesh.new()
@@ -722,25 +921,8 @@ func _build_3d_planetary_environment() -> void:
 	pcyl.bottom_radius = 2.0
 	pcyl.height = 0.35
 	pad.mesh = pcyl
-	var pad_mat := StandardMaterial3D.new()
-	pad_mat.albedo_color = Color(0.55, 0.58, 0.64)
-	pad_mat.metallic = 0.45
-	pad.material_override = pad_mat
+	pad.material_override = _make_flat_toon_mat(Color(0.55, 0.58, 0.64), 0.3)
 	_lunar_launchpad.add_child(pad)
-
-	var beacon := MeshInstance3D.new()
-	var btor := TorusMesh.new()
-	btor.inner_radius = 1.35
-	btor.outer_radius = 1.52
-	beacon.mesh = btor
-	beacon.position = Vector3(0.0, 0.22, 0.0)
-	var bmat := StandardMaterial3D.new()
-	bmat.albedo_color = Color(1.0, 0.84, 0.42)
-	bmat.emission_enabled = true
-	bmat.emission = Color(1.0, 0.80, 0.35)
-	bmat.emission_energy_multiplier = 1.8
-	beacon.material_override = bmat
-	_lunar_launchpad.add_child(beacon)
 
 
 func _build_ghost_trajectory_arc() -> void:
@@ -754,17 +936,17 @@ func _build_ghost_trajectory_arc() -> void:
 		sph.radius = rad
 		sph.height = rad * 2.0
 		dot.mesh = sph
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.albedo_color = Color(1.0, 0.96, 0.82, lerpf(0.72, 0.14, float(i) / 17.0))
-		dot.material_override = mat
+		dot.material_override = _make_unshaded_mat(Color(1.0, 0.96, 0.82, lerpf(0.72, 0.14, float(i) / 17.0)))
 		dot.visible = false
 		holder.add_child(dot)
 		_ghost_dots.append(dot)
 
 
 func _update_ghost_trajectory_arc() -> void:
+	# Strictly hidden throughout Act I (zero equipment / zero HUD)
+	if GameState.is_act_one(current_planet_id):
+		_set_ghost_arc_visible(false)
+		return
 	var enabled := GameState.ghost_arc_enabled and is_running_stage and bird.is_gameplay_active
 	if not enabled:
 		_set_ghost_arc_visible(false)
@@ -780,9 +962,29 @@ func _set_ghost_arc_visible(vis: bool) -> void:
 		dot.visible = vis
 
 
-func _update_parallax_clouds(delta: float) -> void:
+func _update_coastal_parallax(delta: float) -> void:
+	var scroll_base := maxf(bird.velocity.x, 3.0) if is_running_stage else 2.2
+	for layer in _hill_layers:
+		var tiles: Array = layer["tiles"]
+		var w: float = float(layer["width"])
+		var spd: float = float(layer["speed"])
+		for tile in tiles:
+			tile.position.x -= scroll_base * spd * delta
+			if tile.position.x < -w:
+				tile.position.x += w * 2.0
+	for cn in _coastal_clouds:
+		cn.position.x -= scroll_base * 0.15 * delta
+		if cn.position.x < -42.0:
+			cn.position.x = 42.0
+	for br in _breeze_ribbons:
+		br.position.x -= (scroll_base * 0.85 + 3.0) * delta
+		if br.position.x < -24.0:
+			br.position.x = 26.0
+
+
+func _update_space_parallax(delta: float) -> void:
 	var scroll := maxf(bird.velocity.x, 3.0) * 0.25 if is_running_stage else 1.2
-	for cn in _cloud_nodes:
+	for cn in _space_clouds:
 		if not cn.visible:
 			continue
 		cn.position.x -= scroll * delta
@@ -796,12 +998,38 @@ func _update_parallax_clouds(delta: float) -> void:
 			wr.position.x = 24.0
 
 
+func _make_flat_toon_mat(col: Color, rim_amt: float = 0.4) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+	m.specular_mode = BaseMaterial3D.SPECULAR_TOON
+	m.roughness = 1.0
+	m.metallic = 0.0
+	m.rim_enabled = true
+	m.rim = rim_amt
+	m.rim_tint = 0.2
+	m.emission_enabled = true
+	m.emission = col
+	m.emission_energy_multiplier = 0.22
+	return m
+
+
+func _make_unshaded_mat(col: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = col
+	if col.a < 0.999:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	return m
+
+
 func _clear_obstacles_only() -> void:
 	for ob in _obstacles:
 		for key in ["top", "bot", "guide"]:
-			if is_instance_valid(ob[key]):
+			if ob[key] != null and is_instance_valid(ob[key]):
 				ob[key].queue_free()
 	_obstacles.clear()
+	_turbine_rotors = _turbine_rotors.filter(func(r): return is_instance_valid(r) and r.is_inside_tree() and _coastal_world.is_ancestor_of(r))
 
 
 func _clear_dynamic_objects() -> void:

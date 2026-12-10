@@ -1,7 +1,7 @@
 class_name GameHUD
 extends CanvasLayer
-## Minimalist Translucent Living Physics HUD, Cinema Caption Overlay, Pause/Logbook Drawer,
-## Boss Checkpoint Retry, and Post-Act-III Coming Soon Roadmap.
+## Minimalist Translucent Living Physics HUD (100% hidden throughout Act I),
+## Cinema Caption Overlay (Act II+ only), Pause Drawer, and Stage Outcome Modals.
 
 signal retry_requested(from_boss_checkpoint: bool)
 signal return_to_title_requested
@@ -11,6 +11,9 @@ const PlanetsData = preload("res://data/planets.gd")
 const StoryActsData = preload("res://data/story_acts.gd")
 const ComingSoonArtScript = preload("res://ui/coming_soon_art.gd")
 
+var _act_one_hidden: bool = true
+var _can_pause: bool = false
+
 var _hud_root: MarginContainer
 var _planet_label: Label
 var _score_label: Label
@@ -18,18 +21,17 @@ var _hull_container: HBoxContainer
 var _progress_bar: ProgressBar
 var _boss_label: Label
 
-# Top-right compact numeric physics badges
+# Top-right compact numeric physics badges (Act II+ only)
 var _gravity_val: Label
 var _weight_val: Label
 var _pressure_val: Label
 var _heat_bar: ProgressBar
 
-# Active power-up & Moon touch hint pills
 var _powerup_bar: HBoxContainer
 var _moon_hints: Control
 var _moon_hint_timer: float = 0.0
 
-# Cinema overlay
+# Cinema overlay (Act II+ only)
 var _cinema_overlay: Control
 var _cinema_subtitle: Label
 var _cinema_caption: Label
@@ -38,21 +40,26 @@ var _skip_bar: ProgressBar
 
 # Modal overlays
 var _pause_overlay: Control
+var _pause_logbook_section: VBoxContainer
 var _pause_logbook_list: VBoxContainer
 var _ghost_toggle: CheckButton
 var _mute_toggle: CheckButton
 var _defeat_overlay: Control
+var _defeat_title: Label
 var _defeat_boss_btn: Button
+var _act_one_complete_overlay: Control
 var _act_complete_overlay: Control
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_build_ui()
+	set_act_one_mode(true)
 	set_hud_visible(false)
 	hide_cinema_overlay()
 	_pause_overlay.visible = false
 	_defeat_overlay.visible = false
+	_act_one_complete_overlay.visible = false
 	_act_complete_overlay.visible = false
 
 
@@ -66,17 +73,36 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("pause") and _hud_root.visible and not _defeat_overlay.visible and not _act_complete_overlay.visible:
+	if event.is_action_pressed("pause") and _can_pause and not _defeat_overlay.visible and not _act_one_complete_overlay.visible and not _act_complete_overlay.visible:
 		toggle_pause()
 
 
+func set_act_one_mode(is_act_one: bool) -> void:
+	_act_one_hidden = is_act_one
+	if is_act_one:
+		_hud_root.visible = false
+		_moon_hints.visible = false
+		_cinema_overlay.visible = false
+
+
+func set_gameplay_pausable(pausable: bool) -> void:
+	_can_pause = pausable
+
+
 func set_hud_visible(vis: bool) -> void:
+	if _act_one_hidden:
+		_hud_root.visible = false
+		_moon_hints.visible = false
+		return
 	_hud_root.visible = vis
 	if not vis:
 		_moon_hints.visible = false
 
 
 func show_moon_hints_if_needed(is_airless: bool) -> void:
+	if _act_one_hidden:
+		_moon_hints.visible = false
+		return
 	if is_airless:
 		_moon_hints.visible = true
 		_moon_hints.modulate.a = 0.9
@@ -86,10 +112,12 @@ func show_moon_hints_if_needed(is_airless: bool) -> void:
 
 
 func update_telemetry(t: Dictionary) -> void:
-	_planet_label.text = str(t.get("planet_name", "Moon")).to_upper()
-	var g := float(t.get("gravity", 1.62))
-	var w := float(t.get("weight_kg", 1.6))
-	var p := float(t.get("pressure_atm", 0.0))
+	if _act_one_hidden:
+		return
+	_planet_label.text = str(t.get("planet_name", "Earth")).to_upper()
+	var g := float(t.get("gravity", 9.81))
+	var w := float(t.get("weight_kg", 10.0))
+	var p := float(t.get("pressure_atm", 1.0))
 	var h := float(t.get("heat", 0.0))
 
 	_gravity_val.text = "%.2f m/s²" % g
@@ -99,26 +127,29 @@ func update_telemetry(t: Dictionary) -> void:
 
 
 func update_hull(current: int, max_h: int) -> void:
+	if _act_one_hidden:
+		return
 	for child in _hull_container.get_children():
 		child.queue_free()
 	for i in range(max_h):
 		var pip := Panel.new()
 		pip.custom_minimum_size = Vector2(18, 10)
 		var sb := StyleBoxFlat.new()
-		sb.corner_radius_top_left = 5
-		sb.corner_radius_top_right = 5
-		sb.corner_radius_bottom_left = 5
-		sb.corner_radius_bottom_right = 5
+		sb.set_corner_radius_all(5)
 		sb.bg_color = Color(1.0, 0.88, 0.52, 0.96) if i < current else Color(1.0, 1.0, 1.0, 0.18)
 		pip.add_theme_stylebox_override("panel", sb)
 		_hull_container.add_child(pip)
 
 
 func update_score(val: int) -> void:
+	if _act_one_hidden:
+		return
 	_score_label.text = "%d" % val
 
 
 func update_stage_progress(progress: float, in_boss: bool, boss_name: String, boss_phase: int, boss_progress: float) -> void:
+	if _act_one_hidden:
+		return
 	if in_boss:
 		_boss_label.visible = true
 		_boss_label.text = "%s · P%d" % [boss_name.to_upper(), boss_phase]
@@ -129,6 +160,8 @@ func update_stage_progress(progress: float, in_boss: bool, boss_name: String, bo
 
 
 func update_powerups(timers: Dictionary) -> void:
+	if _act_one_hidden:
+		return
 	for child in _powerup_bar.get_children():
 		child.queue_free()
 	var specs := [
@@ -149,6 +182,9 @@ func update_powerups(timers: Dictionary) -> void:
 
 
 func show_cinema_overlay(caption: String, subtitle: String, skippable: bool) -> void:
+	if _act_one_hidden:
+		_cinema_overlay.visible = false
+		return
 	_cinema_overlay.visible = true
 	_cinema_subtitle.text = subtitle
 	_cinema_caption.text = caption
@@ -165,12 +201,21 @@ func hide_cinema_overlay() -> void:
 
 
 func show_defeat(at_boss_checkpoint: bool) -> void:
+	_defeat_title.text = "TRY AGAIN" if _act_one_hidden else "HULL DEPLETED"
 	_defeat_overlay.visible = true
-	_defeat_boss_btn.visible = at_boss_checkpoint
+	_defeat_boss_btn.visible = at_boss_checkpoint and not _act_one_hidden
 
 
 func hide_defeat() -> void:
 	_defeat_overlay.visible = false
+
+
+func show_act_one_complete() -> void:
+	_act_one_complete_overlay.visible = true
+
+
+func hide_act_one_complete() -> void:
+	_act_one_complete_overlay.visible = false
 
 
 func show_act_three_complete() -> void:
@@ -186,9 +231,12 @@ func toggle_pause() -> void:
 	get_tree().paused = paused
 	_pause_overlay.visible = paused
 	if paused:
+		_ghost_toggle.visible = not _act_one_hidden
+		_pause_logbook_section.visible = not _act_one_hidden
 		_ghost_toggle.button_pressed = GameState.ghost_arc_enabled
 		_mute_toggle.button_pressed = GameState.audio_muted
-		_populate_logbook_drawer()
+		if not _act_one_hidden:
+			_populate_logbook_drawer()
 
 
 func _populate_logbook_drawer() -> void:
@@ -223,7 +271,7 @@ func _populate_logbook_drawer() -> void:
 
 
 func _build_ui() -> void:
-	# 1. Active Gameplay Minimalist Translucent Telemetry Strip (mobile safe-area margins)
+	# 1. Active Gameplay Minimalist Translucent Telemetry Strip (Act II+ only)
 	_hud_root = MarginContainer.new()
 	_hud_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -242,7 +290,6 @@ func _build_ui() -> void:
 	top_row.add_theme_constant_override("separation", 12)
 	main_vb.add_child(top_row)
 
-	# Top-Left Pill: Pause, Planet, Hull Pips, Progress, Score
 	var left_pill := _make_pill_panel(Color(0.05, 0.08, 0.16, 0.66), Color(1.0, 1.0, 1.0, 0.18))
 	top_row.add_child(left_pill)
 	var left_hb := HBoxContainer.new()
@@ -264,7 +311,7 @@ func _build_ui() -> void:
 	info_vb.add_child(name_row)
 
 	_planet_label = Label.new()
-	_planet_label.text = "MOON"
+	_planet_label.text = "EARTH"
 	_planet_label.add_theme_font_size_override("font_size", 15)
 	_planet_label.add_theme_color_override("font_color", Color(1.0, 0.94, 0.80))
 	name_row.add_child(_planet_label)
@@ -291,13 +338,11 @@ func _build_ui() -> void:
 	_progress_bar.show_percentage = false
 	info_vb.add_child(_progress_bar)
 
-	# Spacer
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_row.add_child(spacer)
 
-	# Top-Right Compact Translucent Physics Strip (g, Your Weight, atm, Heat/Drag)
 	var right_pill := _make_pill_panel(Color(0.05, 0.08, 0.16, 0.66), Color(1.0, 1.0, 1.0, 0.18))
 	right_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_row.add_child(right_pill)
@@ -306,9 +351,9 @@ func _build_ui() -> void:
 	tel_hb.add_theme_constant_override("separation", 14)
 	right_pill.add_child(tel_hb)
 
-	_gravity_val = _add_telemetry_cell(tel_hb, "GRAVITY", "1.62 m/s²")
-	_weight_val = _add_telemetry_cell(tel_hb, "WEIGHT (10kg)", "1.6 kg")
-	_pressure_val = _add_telemetry_cell(tel_hb, "PRESSURE", "0 atm")
+	_gravity_val = _add_telemetry_cell(tel_hb, "GRAVITY", "9.81 m/s²")
+	_weight_val = _add_telemetry_cell(tel_hb, "WEIGHT (10kg)", "10.0 kg")
+	_pressure_val = _add_telemetry_cell(tel_hb, "PRESSURE", "1.0 atm")
 
 	var heat_vb := VBoxContainer.new()
 	heat_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -324,13 +369,11 @@ func _build_ui() -> void:
 	_heat_bar.show_percentage = false
 	heat_vb.add_child(_heat_bar)
 
-	# Power-up strip right below top bar
 	_powerup_bar = HBoxContainer.new()
 	_powerup_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_powerup_bar.add_theme_constant_override("separation", 8)
 	main_vb.add_child(_powerup_bar)
 
-	# Bottom Moon RCS Minimal Zone Labels (auto-fade after 5s)
 	var bottom_spacer := Control.new()
 	bottom_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	bottom_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -362,7 +405,7 @@ func _build_ui() -> void:
 	right_hint.add_child(rh_lbl)
 	_moon_hints.add_child(right_hint)
 
-	# 2. Cinema Poetic Caption & Hold-to-Skip Overlay
+	# 2. Cinema Caption & Hold-to-Skip Overlay (Act II+ only)
 	_cinema_overlay = MarginContainer.new()
 	_cinema_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_cinema_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -376,7 +419,6 @@ func _build_ui() -> void:
 	cin_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_cinema_overlay.add_child(cin_vb)
 
-	# Top-right Hold-to-Skip
 	var skip_row := HBoxContainer.new()
 	skip_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cin_vb.add_child(skip_row)
@@ -426,15 +468,15 @@ func _build_ui() -> void:
 	_cinema_caption.add_theme_color_override("font_color", Color(0.98, 0.97, 0.94))
 	cap_vb.add_child(_cinema_caption)
 
-	# 3. Pause & Field Logbook Drawer
+	# 3. Minimalist Pause Overlay
 	_pause_overlay = _build_modal_backdrop()
 	add_child(_pause_overlay)
 	var pause_card := _make_pill_panel(Color(0.06, 0.09, 0.18, 0.95), Color(1.0, 0.90, 0.68, 0.30))
-	pause_card.custom_minimum_size = Vector2(560, 460)
+	pause_card.custom_minimum_size = Vector2(460, 200)
 	(_pause_overlay.get_meta("center") as CenterContainer).add_child(pause_card)
 
 	var pvb := VBoxContainer.new()
-	pvb.add_theme_constant_override("separation", 12)
+	pvb.add_theme_constant_override("separation", 14)
 	pause_card.add_child(pvb)
 
 	var ptitle := Label.new()
@@ -459,15 +501,21 @@ func _build_ui() -> void:
 	_mute_toggle.toggled.connect(func(on: bool): GameState.set_audio_muted(on))
 	toggles_row.add_child(_mute_toggle)
 
+	_pause_logbook_section = VBoxContainer.new()
+	_pause_logbook_section.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_pause_logbook_section.add_theme_constant_override("separation", 6)
+	pvb.add_child(_pause_logbook_section)
+
 	var lb_hdr := Label.new()
 	lb_hdr.text = "FIELD LOGBOOK"
 	lb_hdr.add_theme_font_size_override("font_size", 13)
 	lb_hdr.add_theme_color_override("font_color", Color(0.75, 0.85, 1.0))
-	pvb.add_child(lb_hdr)
+	_pause_logbook_section.add_child(lb_hdr)
 
 	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 210)
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	pvb.add_child(scroll)
+	_pause_logbook_section.add_child(scroll)
 	_pause_logbook_list = VBoxContainer.new()
 	_pause_logbook_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_pause_logbook_list.add_theme_constant_override("separation", 6)
@@ -496,23 +544,23 @@ func _build_ui() -> void:
 	)
 	pbtns.add_child(title_btn)
 
-	# 4. Defeat / Boss Checkpoint Modal
+	# 4. Defeat Modal
 	_defeat_overlay = _build_modal_backdrop()
 	add_child(_defeat_overlay)
-	var dcard := _make_pill_panel(Color(0.08, 0.08, 0.16, 0.94), Color(1.0, 0.62, 0.42, 0.4))
-	dcard.custom_minimum_size = Vector2(380, 200)
+	var dcard := _make_pill_panel(Color(0.08, 0.09, 0.17, 0.94), Color(1.0, 0.72, 0.45, 0.45))
+	dcard.custom_minimum_size = Vector2(340, 190)
 	(_defeat_overlay.get_meta("center") as CenterContainer).add_child(dcard)
 	var dvb := VBoxContainer.new()
 	dvb.alignment = BoxContainer.ALIGNMENT_CENTER
-	dvb.add_theme_constant_override("separation", 14)
+	dvb.add_theme_constant_override("separation", 12)
 	dcard.add_child(dvb)
 
-	var dlbl := Label.new()
-	dlbl.text = "HULL DEPLETED"
-	dlbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	dlbl.add_theme_font_size_override("font_size", 22)
-	dlbl.add_theme_color_override("font_color", Color(1.0, 0.84, 0.62))
-	dvb.add_child(dlbl)
+	_defeat_title = Label.new()
+	_defeat_title.text = "TRY AGAIN"
+	_defeat_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_defeat_title.add_theme_font_size_override("font_size", 22)
+	_defeat_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.68))
+	dvb.add_child(_defeat_title)
 
 	_defeat_boss_btn = _make_action_button("Retry Boss")
 	_defeat_boss_btn.pressed.connect(func():
@@ -521,38 +569,77 @@ func _build_ui() -> void:
 	)
 	dvb.add_child(_defeat_boss_btn)
 
-	var retry_stage_btn := _make_action_button("Retry Chapter")
+	var retry_stage_btn := _make_action_button("Fly Again")
 	retry_stage_btn.pressed.connect(func():
 		hide_defeat()
 		retry_requested.emit(false)
 	)
 	dvb.add_child(retry_stage_btn)
 
-	var back_title_btn := _make_action_button("Chapters")
+	var back_title_btn := _make_action_button("Title")
 	back_title_btn.pressed.connect(func():
 		hide_defeat()
-		open_chapters_requested.emit()
+		return_to_title_requested.emit()
 	)
 	dvb.add_child(back_title_btn)
 
-	# 5. Act III Finale -> Locked Act IV & Final Act Coming Soon Roadmap
+	# 5. Act I Chapter 1 Complete Modal (Minimalist)
+	_act_one_complete_overlay = _build_modal_backdrop()
+	add_child(_act_one_complete_overlay)
+	var c1_card := _make_pill_panel(Color(0.06, 0.11, 0.20, 0.94), Color(0.45, 0.88, 0.76, 0.55))
+	c1_card.custom_minimum_size = Vector2(380, 190)
+	(_act_one_complete_overlay.get_meta("center") as CenterContainer).add_child(c1_card)
+	var c1_vb := VBoxContainer.new()
+	c1_vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	c1_vb.add_theme_constant_override("separation", 14)
+	c1_card.add_child(c1_vb)
+
+	var c1_lbl := Label.new()
+	c1_lbl.text = "COASTAL CLIFFS COMPLETE"
+	c1_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	c1_lbl.add_theme_font_size_override("font_size", 20)
+	c1_lbl.add_theme_color_override("font_color", Color(1.0, 0.94, 0.76))
+	c1_vb.add_child(c1_lbl)
+
+	var c1_btns := HBoxContainer.new()
+	c1_btns.alignment = BoxContainer.ALIGNMENT_CENTER
+	c1_btns.add_theme_constant_override("separation", 12)
+	c1_vb.add_child(c1_btns)
+
+	var c1_again := _make_action_button("Fly Again")
+	c1_again.pressed.connect(func():
+		hide_act_one_complete()
+		retry_requested.emit(false)
+	)
+	c1_btns.add_child(c1_again)
+
+	var c1_chap := _make_action_button("Chapters")
+	c1_chap.pressed.connect(func():
+		hide_act_one_complete()
+		open_chapters_requested.emit()
+	)
+	c1_btns.add_child(c1_chap)
+
+	# 6. Act III Finale -> Coming Soon Roadmap (Debug Unlock Path)
 	_act_complete_overlay = _build_modal_backdrop()
 	add_child(_act_complete_overlay)
 	var acard := _make_pill_panel(Color(0.05, 0.07, 0.16, 0.96), Color(0.58, 0.84, 1.0, 0.4))
-	acard.custom_minimum_size = Vector2(680, 440)
+	acard.custom_minimum_size = Vector2(640, 420)
 	(_act_complete_overlay.get_meta("center") as CenterContainer).add_child(acard)
 	var avb := VBoxContainer.new()
-	avb.add_theme_constant_override("separation", 14)
+	avb.add_theme_constant_override("separation", 12)
 	acard.add_child(avb)
 
 	var atitle := Label.new()
-	atitle.text = "ACT III COMPLETE — SOLAR SYSTEM CROSSED"
+	atitle.text = "SOLAR SYSTEM CROSSED"
 	atitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	atitle.add_theme_font_size_override("font_size", 20)
 	atitle.add_theme_color_override("font_color", Color(1.0, 0.92, 0.68))
 	avb.add_child(atitle)
 
 	for act in StoryActsData.get_coming_soon_acts():
+		if str(act.get("status", "")) != "coming_soon":
+			continue
 		var row_card := _make_pill_panel(Color(0.08, 0.10, 0.22, 0.92), act.get("accent_color", Color.CYAN))
 		avb.add_child(row_card)
 		var hb := HBoxContainer.new()
@@ -583,14 +670,7 @@ func _build_ui() -> void:
 		badge.add_theme_color_override("font_color", act.get("accent_color", Color.CYAN))
 		hdr.add_child(badge)
 
-		var log_lbl := Label.new()
-		log_lbl.text = str(act.get("teaser_log", ""))
-		log_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		log_lbl.add_theme_font_size_override("font_size", 12)
-		log_lbl.add_theme_color_override("font_color", Color(0.82, 0.86, 0.96))
-		tvb.add_child(log_lbl)
-
-	var done_btn := _make_action_button("Return to Title")
+	var done_btn := _make_action_button("Title")
 	done_btn.pressed.connect(func():
 		hide_act_three_complete()
 		return_to_title_requested.emit()

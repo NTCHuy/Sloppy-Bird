@@ -1,8 +1,9 @@
 class_name SloppyBird
 extends Node3D
-## Procedural Sky-inspired 3D Sloppy Bird rig with diegetic suit upgrades,
-## true planetary physics (gravity, scale-height density, quadratic drag, wind shear,
-## airless Moon RCS momentum conservation), power-ups, and re-entry plasma shell.
+## Flat-Vector Geometric 3D Sloppy Bird rig (Kurzgesagt / Sky cel-toon aesthetic)
+## with smooth teardrop body, distinct round head, two-tone triangular beak,
+## expressive eyes + white specular circles, articulated flat-wedge wings,
+## continuous ribbon trail, and bare vs iasa_suited visual states.
 
 signal hull_changed(current_hull: int, max_hull: int)
 signal powerup_changed(active_timers: Dictionary)
@@ -22,41 +23,43 @@ var is_cinematic: bool = true
 var max_hull: int = 3
 var current_hull: int = 3
 var invuln_timer: float = 0.0
-var heat_level: float = 0.0 # 0..1 thermal gauge
+var heat_level: float = 0.0
 var drag_force_n: float = 0.0
 var current_density: float = 0.0
 var current_pressure: float = 0.0
 var current_wind: Vector2 = Vector2.ZERO
 
-# Physics Power-Up timers (seconds remaining)
-var shield_timer: float = 0.0      # Aerogel Heat Shield
-var gyro_timer: float = 0.0        # Gyroscope Stabilizer
-var ion_boost_timer: float = 0.0   # Variable-Pitch Wing / Ion Boost
+# Physics Power-Up timers (Act II+ only)
+var shield_timer: float = 0.0
+var gyro_timer: float = 0.0
+var ion_boost_timer: float = 0.0
 
 # Visual animation state
 var _flap_anim: float = 0.0
 var _reentry_heat_override: float = 0.0
-var _scarf_points: Array[Vector3] = []
-var _scarf_nodes: Array[MeshInstance3D] = []
-var _suit_tier: int = 0
+var _suit_state: int = 0 # GameState.SuitState.BARE
 var _time: float = 0.0
 
-# Procedural rig references
+# Continuous Ribbon Trail
+const RIBBON_POINTS := 18
+var _ribbon_points: Array[Vector3] = []
+var _ribbon_mesh_inst: MeshInstance3D
+var _ribbon_imm: ImmediateMesh
+
+# Procedural flat-vector rig references
 var _rig_root: Node3D
-var _body_mesh: MeshInstance3D
 var _left_wing_pivot: Node3D
 var _right_wing_pivot: Node3D
+var _suit_root: Node3D
 var _visor_mesh: MeshInstance3D
-var _rcs_pack: Node3D
-var _ceramic_plates: Node3D
-var _exo_halo: Node3D
-var _ion_rings: Node3D
+var _poncho_mesh: MeshInstance3D
+var _thruster_pack: Node3D
 var _shield_bubble: MeshInstance3D
 var _gyro_ring: MeshInstance3D
 var _plasma_shell: MeshInstance3D
 var _plasma_mat: ShaderMaterial
 
-# Particle emitters
+# Particle emitters (Act II+ / RCS)
 var _rcs_up_particles: GPUParticles3D
 var _rcs_brake_particles: GPUParticles3D
 var _ember_particles: GPUParticles3D
@@ -66,31 +69,52 @@ var _booster_particles: GPUParticles3D
 func _ready() -> void:
 	_build_procedural_rig()
 	_build_particles()
-	configure_for_planet(PlanetsData.get_planet("moon"), 0)
+	configure_for_planet(PlanetsData.get_planet("earth"), 0)
 
 
-func configure_for_planet(planet_data: Dictionary, suit_tier: int) -> void:
+func configure_for_planet(planet_data: Dictionary, _suit_tier: int = 0) -> void:
 	planet = planet_data
-	_suit_tier = suit_tier
-	velocity = Vector2(float(planet.get("cruise_speed", 7.0)), 0.0)
+	velocity = Vector2(float(planet.get("cruise_speed", 7.8)), 0.0)
 	heat_level = float(planet.get("ambient_heat", 0.0)) * 0.25
 	invuln_timer = 0.0
 	shield_timer = 0.0
 	gyro_timer = 0.0
 	ion_boost_timer = 0.0
+	_reentry_heat_override = 0.0
 	max_hull = GameState.max_hull
 	current_hull = max_hull
 	GameState.active_hull = current_hull
 
-	apply_suit_tier(suit_tier)
+	var pid := str(planet.get("id", "earth"))
+	apply_suit_state(GameState.get_suit_state_for_planet(pid))
+
 	if _plasma_mat:
 		_plasma_mat.set_shader_parameter("core_color", planet.get("plasma_core", Color(1.0, 0.92, 0.7)))
 		_plasma_mat.set_shader_parameter("edge_color", planet.get("plasma_edge", Color(1.0, 0.42, 0.12)))
 		_plasma_mat.set_shader_parameter("heat_intensity", 0.0)
 
-	_reset_scarf()
+	_reset_ribbon()
 	hull_changed.emit(current_hull, max_hull)
 	_emit_powerups()
+
+
+func apply_suit_state(state: int) -> void:
+	_suit_state = state
+	var is_suited := (state == GameState.SuitState.IASA_SUITED)
+	if _suit_root:
+		_suit_root.visible = is_suited
+	if not is_suited:
+		if _shield_bubble:
+			_shield_bubble.visible = false
+		if _gyro_ring:
+			_gyro_ring.visible = false
+		if _plasma_shell:
+			_plasma_shell.visible = false
+		set_orbital_boost(false)
+		set_reentry_burn(0.0)
+	else:
+		if _plasma_shell:
+			_plasma_shell.visible = true
 
 
 func set_cinematic_mode(cinematic: bool) -> void:
@@ -99,10 +123,15 @@ func set_cinematic_mode(cinematic: bool) -> void:
 	if not cinematic:
 		global_position.z = 0.0
 		rotation = Vector3.ZERO
-		velocity = Vector2(float(planet.get("cruise_speed", 7.5)), 1.5)
+		velocity = Vector2(float(planet.get("cruise_speed", 7.8)), 1.6)
 
 
 func set_reentry_burn(intensity: float) -> void:
+	if _suit_state == GameState.SuitState.BARE:
+		_reentry_heat_override = 0.0
+		if _ember_particles:
+			_ember_particles.emitting = false
+		return
 	_reentry_heat_override = clampf(intensity, 0.0, 1.4)
 	if _plasma_mat:
 		_plasma_mat.set_shader_parameter("heat_intensity", _reentry_heat_override)
@@ -111,6 +140,10 @@ func set_reentry_burn(intensity: float) -> void:
 
 
 func set_orbital_boost(active: bool) -> void:
+	if _suit_state == GameState.SuitState.BARE:
+		if _booster_particles:
+			_booster_particles.emitting = false
+		return
 	if _booster_particles:
 		_booster_particles.emitting = active
 
@@ -119,32 +152,29 @@ func trigger_flap_or_rcs_up() -> void:
 	if not is_gameplay_active:
 		return
 	var is_airless: bool = bool(planet.get("airless", false))
-	var impulse: float = float(planet.get("flap_impulse", 8.0))
+	var impulse: float = float(planet.get("flap_impulse", 7.6))
 	if ion_boost_timer > 0.0:
 		impulse *= 1.16
 
 	if is_airless:
-		# Cold-gas RCS upward + gentle forward kick; conserves horizontal velocity!
 		velocity.y = clampf(velocity.y + impulse, -6.5, 7.2)
 		velocity.x = clampf(velocity.x + float(planet.get("rcs_horizontal_impulse", 4.6)) * 0.28, 2.2, 11.5)
 		_emit_rcs_puff(_rcs_up_particles)
 		AudioDirector.play_rcs_puff()
 		rcs_or_flap_triggered.emit(true)
 	else:
-		# Aerodynamic wingbeat scales gently with local density so thin Mars air feels distinct
 		var rho := PlanetsData.compute_air_density(planet, global_position.y)
 		var rho0 := maxf(float(planet.get("base_density_kg_m3", 1.0)), 0.001)
-		var density_factor := clampf(0.86 + 0.18 * (rho / rho0), 0.80, 1.12)
+		var density_factor := clampf(0.88 + 0.14 * (rho / rho0), 0.82, 1.10)
 		velocity.y = impulse * density_factor
-		var target_vx := float(planet.get("cruise_speed", 8.0)) * (1.28 if ion_boost_timer > 0.0 else 1.0)
+		var target_vx := float(planet.get("cruise_speed", 7.8)) * (1.28 if ion_boost_timer > 0.0 else 1.0)
 		velocity.x = lerpf(velocity.x, target_vx, 0.35)
 		_flap_anim = 1.0
-		AudioDirector.play_flap(clampf(1.2 - float(planet.get("gravity_m_s2", 9.81)) * 0.015, 0.72, 1.25))
+		AudioDirector.play_flap(clampf(1.18 - float(planet.get("gravity_m_s2", 9.81)) * 0.015, 0.72, 1.25))
 		rcs_or_flap_triggered.emit(false)
 
 
 func trigger_rcs_counter_thrust() -> void:
-	## Moon vacuum counter-thrust (left screen half / A / Left Arrow) to slow conserved momentum.
 	if not is_gameplay_active:
 		return
 	if bool(planet.get("airless", false)):
@@ -155,7 +185,6 @@ func trigger_rcs_counter_thrust() -> void:
 		AudioDirector.play_rcs_puff()
 		rcs_or_flap_triggered.emit(true)
 	else:
-		# On atmospheric worlds, tapping left also performs a standard flap so kids never misfire
 		trigger_flap_or_rcs_up()
 
 
@@ -177,11 +206,9 @@ func apply_powerup(kind: String) -> void:
 
 
 func take_damage(bounce_dir_y: float = 0.0, from_heat: bool = false) -> bool:
-	## Returns true if damage was actually applied to hull.
 	if not is_gameplay_active or invuln_timer > 0.0:
 		return false
 
-	# Aerogel Heat Shield absorbs obstacle hits and thermal overloads cleanly!
 	if shield_timer > 0.0:
 		shield_timer = 0.0 if not from_heat else maxf(shield_timer - 4.0, 0.0)
 		invuln_timer = 1.0
@@ -206,14 +233,13 @@ func take_damage(bounce_dir_y: float = 0.0, from_heat: bool = false) -> bool:
 
 
 func predict_trajectory_points(num_steps: int = 18, step_dt: float = 0.055) -> PackedVector3Array:
-	## Integrates the exact same planetary physics forward for the Ghost Trajectory Arc.
 	var pts := PackedVector3Array()
 	var sim_pos := Vector2(global_position.x, global_position.y)
 	var sim_vel := velocity
 	var g_world := float(planet.get("gravity_m_s2", 9.81)) * PlanetsData.WORLD_GRAVITY_SCALE
 	var is_airless := bool(planet.get("airless", false))
-	var max_fall := float(planet.get("max_fall_speed", 14.0))
-	var cruise := float(planet.get("cruise_speed", 8.0)) * (1.28 if ion_boost_timer > 0.0 else 1.0)
+	var max_fall := float(planet.get("max_fall_speed", 11.2))
+	var cruise := float(planet.get("cruise_speed", 7.8)) * (1.28 if ion_boost_timer > 0.0 else 1.0)
 	var cd_mult := 0.72 if ion_boost_timer > 0.0 else 1.0
 	var wind_damp := 0.35 if gyro_timer > 0.0 else 1.0
 
@@ -238,7 +264,7 @@ func _physics_process(delta: float) -> void:
 	if is_gameplay_active:
 		_step_planetary_physics(delta)
 	_update_visual_rig(delta)
-	_update_scarf(delta)
+	_update_ribbon(delta)
 
 
 func _update_timers(delta: float) -> void:
@@ -262,13 +288,11 @@ func _step_planetary_physics(delta: float) -> void:
 	var g_real := float(planet.get("gravity_m_s2", 9.81))
 	var g_world := g_real * PlanetsData.WORLD_GRAVITY_SCALE
 	var is_airless := bool(planet.get("airless", false))
-	var max_fall := float(planet.get("max_fall_speed", 14.0))
-	var cruise := float(planet.get("cruise_speed", 8.0)) * (1.28 if ion_boost_timer > 0.0 else 1.0)
+	var max_fall := float(planet.get("max_fall_speed", 11.2))
+	var cruise := float(planet.get("cruise_speed", 7.8)) * (1.28 if ion_boost_timer > 0.0 else 1.0)
 
-	# 1. Gravity
 	velocity.y -= g_world * delta
 
-	# 2. Scale-height atmosphere density, quadratic aerodynamic drag & wind shear
 	current_density = PlanetsData.compute_air_density(planet, global_position.y)
 	current_pressure = PlanetsData.compute_pressure_atm(planet, global_position.y)
 
@@ -279,52 +303,48 @@ func _step_planetary_physics(delta: float) -> void:
 		var wind_damp := 0.35 if gyro_timer > 0.0 else 1.0
 		current_wind = PlanetsData.sample_wind_shear(planet, global_position.y) * wind_damp
 		velocity += (drag_accel + current_wind) * delta
-		# Smooth aerodynamic forward cruise restoration
 		velocity.x = lerpf(velocity.x, cruise + current_wind.x * 0.45, delta * 1.4)
-		# Gyroscope gently damps extreme vertical oscillation
 		if gyro_timer > 0.0:
 			velocity.y = lerpf(velocity.y, clampf(velocity.y, -4.5, 5.0), delta * 2.2)
 	else:
-		# Airless Moon: zero drag, zero wind — momentum is strictly conserved!
 		drag_force_n = 0.0
 		current_wind = Vector2.ZERO
 		velocity.x = clampf(velocity.x, 2.2, 11.5)
 
 	velocity.y = clampf(velocity.y, -max_fall, 15.0)
 
-	# Advance strictly on Z = 0 flight lane
 	global_position.x += velocity.x * delta
 	global_position.y += velocity.y * delta
 	global_position.z = 0.0
 
-	# Soft atmospheric ceiling / floor safety bounds
 	if global_position.y > PlanetsData.FLIGHT_CEILING_Y:
 		global_position.y = PlanetsData.FLIGHT_CEILING_Y
 		velocity.y = minf(velocity.y, -0.8)
 	elif global_position.y < PlanetsData.FLIGHT_FLOOR_Y:
 		global_position.y = PlanetsData.FLIGHT_FLOOR_Y
 		take_damage(1.0, false)
-		velocity.y = maxf(velocity.y, float(planet.get("flap_impulse", 7.0)) * 0.65)
+		velocity.y = maxf(velocity.y, float(planet.get("flap_impulse", 7.6)) * 0.65)
 
-	# Thermal & Drag Heating (prominent on Venus lower deck & high-speed Jupiter dives)
 	var ambient_h := float(planet.get("ambient_heat", 0.0))
-	var altitude_heat := clampf((0.0 - global_position.y) / 6.0, 0.0, 1.0) * ambient_h * 0.72
-	var drag_heat := clampf(drag_force_n / 135.0, 0.0, 0.45)
-	var target_heat := clampf(ambient_h * 0.32 + altitude_heat + drag_heat, 0.0, 1.0)
-	if shield_timer > 0.0:
-		target_heat *= 0.25
-	heat_level = move_toward(heat_level, target_heat, delta * (0.28 if target_heat > heat_level else 0.36))
-	if heat_level >= 0.96 and shield_timer <= 0.0:
-		if take_damage(0.6, true):
-			heat_level = 0.55
+	if ambient_h <= 0.001:
+		heat_level = 0.0
+	else:
+		var altitude_heat := clampf((0.0 - global_position.y) / 6.0, 0.0, 1.0) * ambient_h * 0.72
+		var drag_heat := clampf(drag_force_n / 135.0, 0.0, 0.45)
+		var target_heat := clampf(ambient_h * 0.32 + altitude_heat + drag_heat, 0.0, 1.0)
+		if shield_timer > 0.0:
+			target_heat *= 0.25
+		heat_level = move_toward(heat_level, target_heat, delta * (0.28 if target_heat > heat_level else 0.36))
+		if heat_level >= 0.96 and shield_timer <= 0.0:
+			if take_damage(0.6, true):
+				heat_level = 0.55
 
-	# Subtle live plasma shimmer if flying hot in Venus/Jupiter
-	var live_plasma := maxf(_reentry_heat_override, clampf((heat_level - 0.58) * 1.4, 0.0, 0.75))
-	if _plasma_mat:
+	if _suit_state == GameState.SuitState.IASA_SUITED and _plasma_mat:
+		var live_plasma := maxf(_reentry_heat_override, clampf((heat_level - 0.58) * 1.4, 0.0, 0.75))
 		_plasma_mat.set_shader_parameter("heat_intensity", live_plasma)
 
 	telemetry_updated.emit({
-		"planet_name": str(planet.get("name", "Moon")),
+		"planet_name": str(planet.get("name", "Earth")),
 		"gravity": g_real,
 		"weight_kg": GameState.get_bird_weight_kg(g_real),
 		"pressure_atm": current_pressure,
@@ -341,88 +361,66 @@ func _update_visual_rig(delta: float) -> void:
 	if _rig_root == null:
 		return
 
-	# Pitch & bank expressively from flight velocity during gameplay
 	if is_gameplay_active:
-		var target_pitch := clampf(atan2(velocity.y, maxf(velocity.x, 3.0)), -0.58, 0.52)
-		_rig_root.rotation.z = lerpf(_rig_root.rotation.z, target_pitch, delta * 9.0)
-		_rig_root.rotation.x = lerpf(_rig_root.rotation.x, sin(_time * 2.4) * 0.06, delta * 5.0)
+		var target_pitch := clampf(atan2(velocity.y, maxf(velocity.x, 3.0)), -0.54, 0.48)
+		var pitch_rate := 12.0 if velocity.y > 0.0 else 7.5
+		_rig_root.rotation.z = lerpf(_rig_root.rotation.z, target_pitch, clampf(delta * pitch_rate, 0.0, 1.0))
+		_rig_root.rotation.x = lerpf(_rig_root.rotation.x, sin(_time * 2.6) * 0.06, clampf(delta * 5.0, 0.0, 1.0))
 	else:
-		_rig_root.rotation.z = lerpf(_rig_root.rotation.z, 0.0, delta * 5.0)
+		_rig_root.rotation.z = lerpf(_rig_root.rotation.z, 0.04 * sin(_time * 1.4), clampf(delta * 5.0, 0.0, 1.0))
 
-	# Wing animation: crisp Sky-like downstroke on flap, swept tuck during re-entry burn
-	_flap_anim = maxf(_flap_anim - delta * 3.8, 0.0)
-	var glide_angle := sin(_time * 4.5) * 0.14
-	var flap_stroke := sin(_flap_anim * PI) * 1.05
-	var tuck_angle := -0.55 * clampf(_reentry_heat_override, 0.0, 1.0)
+	# Snappy flat-vector wing downstroke + natural coastal glide dihedral
+	_flap_anim = maxf(_flap_anim - delta * 4.0, 0.0)
+	var glide_angle := 0.16 + sin(_time * 3.8) * 0.10
+	var flap_stroke := pow(sin(_flap_anim * PI), 0.75) * 1.18 if _flap_anim > 0.0 else 0.0
+	var tuck_angle := -0.52 * clampf(_reentry_heat_override, 0.0, 1.0)
 	var wing_rot := glide_angle - flap_stroke + tuck_angle
 	if _left_wing_pivot:
 		_left_wing_pivot.rotation.x = wing_rot
-		_left_wing_pivot.rotation.y = -0.35 * clampf(_reentry_heat_override, 0.0, 1.0)
+		_left_wing_pivot.rotation.y = -0.30 * clampf(_reentry_heat_override, 0.0, 1.0)
 	if _right_wing_pivot:
 		_right_wing_pivot.rotation.x = -wing_rot
-		_right_wing_pivot.rotation.y = 0.35 * clampf(_reentry_heat_override, 0.0, 1.0)
+		_right_wing_pivot.rotation.y = 0.30 * clampf(_reentry_heat_override, 0.0, 1.0)
 
-	# Invulnerability blink feedback
 	_rig_root.visible = (invuln_timer <= 0.0) or (int(invuln_timer * 16.0) % 2 == 0)
 
-	# Diegetic suit & power-up animations
-	if _exo_halo and _exo_halo.visible:
-		_exo_halo.rotation.x += delta * 1.1
-	if _ion_rings and _ion_rings.visible:
-		_ion_rings.rotation.x -= delta * 2.4
-	if _shield_bubble:
-		_shield_bubble.visible = shield_timer > 0.0
-		if _shield_bubble.visible:
-			var pulse := 1.0 + sin(_time * 6.0) * 0.03
-			_shield_bubble.scale = Vector3.ONE * pulse
-	if _gyro_ring:
-		_gyro_ring.visible = gyro_timer > 0.0
-		if _gyro_ring.visible:
-			_gyro_ring.rotation.y += delta * 4.2
-			_gyro_ring.rotation.x += delta * 2.1
-	if _booster_particles and is_gameplay_active:
-		_booster_particles.emitting = ion_boost_timer > 0.0
+	if _suit_state == GameState.SuitState.IASA_SUITED:
+		if _shield_bubble:
+			_shield_bubble.visible = shield_timer > 0.0
+			if _shield_bubble.visible:
+				_shield_bubble.scale = Vector3.ONE * (1.0 + sin(_time * 6.0) * 0.03)
+		if _gyro_ring:
+			_gyro_ring.visible = gyro_timer > 0.0
+			if _gyro_ring.visible:
+				_gyro_ring.rotation.y += delta * 4.2
+				_gyro_ring.rotation.x += delta * 2.1
+		if _booster_particles and is_gameplay_active:
+			_booster_particles.emitting = ion_boost_timer > 0.0
 
 
-func apply_suit_tier(tier: int) -> void:
-	if _rcs_pack:
-		_rcs_pack.visible = true # Always mounted; iconic silhouette
-	if _ceramic_plates:
-		_ceramic_plates.visible = tier >= 2
-	if _exo_halo:
-		_exo_halo.visible = tier >= 3
-	if _ion_rings:
-		_ion_rings.visible = tier >= 4
+func _make_toon_mat(albedo: Color, rim_amount: float = 0.55, self_lit: float = 0.24) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = albedo
+	mat.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+	mat.specular_mode = BaseMaterial3D.SPECULAR_TOON
+	mat.roughness = 1.0
+	mat.metallic = 0.0
+	mat.rim_enabled = true
+	mat.rim = rim_amount
+	mat.rim_tint = 0.25
+	mat.emission_enabled = true
+	mat.emission = albedo
+	mat.emission_energy_multiplier = self_lit
+	return mat
 
-	# Update visor & scarf emission color to reflect journey progression
-	var visor_col := Color(0.75, 0.88, 1.0)
-	var scarf_col := Color(1.0, 0.78, 0.42)
-	match tier:
-		0:
-			visor_col = Color(0.72, 0.86, 1.0)
-			scarf_col = Color(0.95, 0.85, 0.62)
-		1:
-			visor_col = Color(1.0, 0.82, 0.44)
-			scarf_col = Color(1.0, 0.70, 0.34)
-		2:
-			visor_col = Color(1.0, 0.64, 0.22)
-			scarf_col = Color(1.0, 0.86, 0.56)
-		3:
-			visor_col = Color(1.0, 0.86, 0.48)
-			scarf_col = Color(1.0, 0.60, 0.32)
-		_:
-			visor_col = Color(0.45, 0.96, 1.0)
-			scarf_col = Color(0.48, 0.90, 1.0)
 
-	if _visor_mesh and _visor_mesh.material_override is StandardMaterial3D:
-		var vmat := _visor_mesh.material_override as StandardMaterial3D
-		vmat.albedo_color = visor_col
-		vmat.emission = visor_col
-	for seg in _scarf_nodes:
-		if seg.material_override is StandardMaterial3D:
-			var smat := seg.material_override as StandardMaterial3D
-			smat.albedo_color = scarf_col
-			smat.emission = scarf_col
+func _make_unshaded_mat(albedo: Color, alpha: float = 1.0) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(albedo.r, albedo.g, albedo.b, alpha)
+	if alpha < 0.999:
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	return mat
 
 
 func _build_procedural_rig() -> void:
@@ -430,236 +428,204 @@ func _build_procedural_rig() -> void:
 	_rig_root.name = "RigRoot"
 	add_child(_rig_root)
 
-	# 1. Warm ivory-gold plump cosmic bird body
-	var body_mat := StandardMaterial3D.new()
-	body_mat.albedo_color = Color(0.99, 0.95, 0.88)
-	body_mat.roughness = 0.42
-	body_mat.emission_enabled = true
-	body_mat.emission = Color(0.98, 0.86, 0.64)
-	body_mat.emission_energy_multiplier = 0.22
+	var mat_cream := _make_toon_mat(Color(0.99, 0.96, 0.89), 0.50, 0.28)
+	var mat_cobalt := _make_toon_mat(Color(0.20, 0.50, 0.88), 0.65, 0.24)
+	var mat_wing_tip := _make_toon_mat(Color(1.0, 0.64, 0.26), 0.60, 0.28)
+	var mat_beak_top := _make_toon_mat(Color(1.0, 0.72, 0.22), 0.50, 0.30)
+	var mat_beak_bot := _make_toon_mat(Color(0.92, 0.45, 0.16), 0.45, 0.24)
+	var mat_eye_dark := _make_unshaded_mat(Color(0.07, 0.10, 0.18))
+	var mat_eye_spec := _make_unshaded_mat(Color(1.0, 1.0, 1.0))
 
-	_body_mesh = MeshInstance3D.new()
-	var body_sphere := SphereMesh.new()
-	body_sphere.radius = 0.42
-	body_sphere.height = 0.84
-	_body_mesh.mesh = body_sphere
-	_body_mesh.scale = Vector3(1.24, 0.92, 0.90)
-	_body_mesh.material_override = body_mat
-	_rig_root.add_child(_body_mesh)
+	# 1. Smooth Teardrop Body (streamlined along X: plump chest +X, tapered tail -X)
+	var body_inst := MeshInstance3D.new()
+	body_inst.mesh = _build_teardrop_mesh(0.38, 1.08)
+	body_inst.material_override = mat_cream
+	_rig_root.add_child(body_inst)
 
-	# Golden chest crest
-	var gold_mat := StandardMaterial3D.new()
-	gold_mat.albedo_color = Color(0.98, 0.74, 0.32)
-	gold_mat.metallic = 0.35
-	gold_mat.roughness = 0.32
-	gold_mat.emission_enabled = true
-	gold_mat.emission = Color(1.0, 0.72, 0.28)
-	gold_mat.emission_energy_multiplier = 0.35
+	# Sleek dorsal cobalt mantle cap along the upper back
+	var mantle_inst := MeshInstance3D.new()
+	mantle_inst.mesh = _build_teardrop_mesh(0.32, 0.96)
+	mantle_inst.position = Vector3(-0.04, 0.10, 0.0)
+	mantle_inst.scale = Vector3(0.92, 0.76, 0.88)
+	mantle_inst.material_override = mat_cobalt
+	_rig_root.add_child(mantle_inst)
 
-	# Beak pointing along +X (CylinderMesh tapered to a tip for Godot 4 compatibility)
-	var beak := MeshInstance3D.new()
-	var beak_mesh := CylinderMesh.new()
-	beak_mesh.top_radius = 0.01
-	beak_mesh.bottom_radius = 0.14
-	beak_mesh.height = 0.38
-	beak_mesh.radial_segments = 12
-	beak.mesh = beak_mesh
-	beak.position = Vector3(0.62, 0.02, 0.0)
-	beak.rotation = Vector3(0.0, 0.0, -PI * 0.5)
-	beak.material_override = gold_mat
-	_rig_root.add_child(beak)
+	# 2. Distinct Round Head + Minimalist Crest Tuft
+	var head := MeshInstance3D.new()
+	var head_sph := SphereMesh.new()
+	head_sph.radius = 0.29
+	head_sph.height = 0.58
+	head_sph.radial_segments = 24
+	head_sph.rings = 16
+	head.mesh = head_sph
+	head.position = Vector3(0.34, 0.24, 0.0)
+	head.material_override = mat_cobalt
+	_rig_root.add_child(head)
 
-	# Expressive Eyes (both sides for 3D cutscene angles!)
-	var eye_mat := StandardMaterial3D.new()
-	eye_mat.albedo_color = Color(0.06, 0.08, 0.14)
-	eye_mat.roughness = 0.1
-	var glint_mat := StandardMaterial3D.new()
-	glint_mat.albedo_color = Color(1.0, 1.0, 1.0)
-	glint_mat.emission_enabled = true
-	glint_mat.emission = Color(1.0, 1.0, 1.0)
-	glint_mat.emission_energy_multiplier = 1.2
+	var crest := MeshInstance3D.new()
+	crest.mesh = _build_wedge_fin_mesh(Vector3(-0.18, 0.0, 0.0), Vector3(0.06, 0.15, 0.0), Vector3(0.10, 0.0, 0.0), 0.05)
+	crest.position = Vector3(0.30, 0.50, 0.0)
+	crest.material_override = mat_wing_tip
+	_rig_root.add_child(crest)
+
+	# 3. Sharp Triangular Two-Tone Beak
+	var beak_top := MeshInstance3D.new()
+	beak_top.mesh = _build_beak_half_mesh(0.36, 0.11, true)
+	beak_top.position = Vector3(0.58, 0.24, 0.0)
+	beak_top.material_override = mat_beak_top
+	_rig_root.add_child(beak_top)
+
+	var beak_bot := MeshInstance3D.new()
+	beak_bot.mesh = _build_beak_half_mesh(0.28, 0.07, false)
+	beak_bot.position = Vector3(0.58, 0.235, 0.0)
+	beak_bot.material_override = mat_beak_bot
+	_rig_root.add_child(beak_bot)
+
+	# 4. Large Expressive Dark Eyes with Clean White Specular Circles
+	var eye_sph := SphereMesh.new()
+	eye_sph.radius = 0.095
+	eye_sph.height = 0.19
+	eye_sph.radial_segments = 16
+	eye_sph.rings = 10
+
+	var spec_big := SphereMesh.new()
+	spec_big.radius = 0.036
+	spec_big.height = 0.072
+
+	var spec_small := SphereMesh.new()
+	spec_small.radius = 0.015
+	spec_small.height = 0.030
 
 	for side in [-1.0, 1.0]:
 		var eye := MeshInstance3D.new()
-		var es := SphereMesh.new()
-		es.radius = 0.085
-		es.height = 0.17
-		eye.mesh = es
-		eye.position = Vector3(0.32, 0.14, side * 0.24)
-		eye.material_override = eye_mat
+		eye.mesh = eye_sph
+		eye.scale = Vector3(0.92, 1.05, 0.55)
+		eye.position = Vector3(0.43, 0.29, side * 0.225)
+		eye.material_override = mat_eye_dark
 		_rig_root.add_child(eye)
 
-		var glint := MeshInstance3D.new()
-		var gs := SphereMesh.new()
-		gs.radius = 0.03
-		gs.height = 0.06
-		glint.mesh = gs
-		glint.position = Vector3(0.38, 0.17, side * 0.27)
-		glint.material_override = glint_mat
-		_rig_root.add_child(glint)
+		var gl1 := MeshInstance3D.new()
+		gl1.mesh = spec_big
+		gl1.scale = Vector3(0.9, 0.9, 0.45)
+		gl1.position = Vector3(0.465, 0.325, side * 0.268)
+		gl1.material_override = mat_eye_spec
+		_rig_root.add_child(gl1)
 
-	# Sky-style explorer goggles / visor across brow
-	var visor_mat := StandardMaterial3D.new()
-	visor_mat.albedo_color = Color(0.75, 0.90, 1.0)
-	visor_mat.metallic = 0.55
-	visor_mat.roughness = 0.15
-	visor_mat.emission_enabled = true
-	visor_mat.emission = Color(0.65, 0.85, 1.0)
-	visor_mat.emission_energy_multiplier = 0.55
+		var gl2 := MeshInstance3D.new()
+		gl2.mesh = spec_small
+		gl2.scale = Vector3(0.9, 0.9, 0.45)
+		gl2.position = Vector3(0.41, 0.255, side * 0.270)
+		gl2.material_override = mat_eye_spec
+		_rig_root.add_child(gl2)
 
-	_visor_mesh = MeshInstance3D.new()
-	var visor_box := SphereMesh.new()
-	visor_box.radius = 0.28
-	visor_box.height = 0.30
-	_visor_mesh.mesh = visor_box
-	_visor_mesh.position = Vector3(0.24, 0.22, 0.0)
-	_visor_mesh.scale = Vector3(0.85, 0.52, 1.12)
-	_visor_mesh.material_override = visor_mat
-	_rig_root.add_child(_visor_mesh)
-
-	# Articulated Wings
-	var wing_mat := StandardMaterial3D.new()
-	wing_mat.albedo_color = Color(1.0, 0.86, 0.62)
-	wing_mat.roughness = 0.45
-	wing_mat.emission_enabled = true
-	wing_mat.emission = Color(1.0, 0.78, 0.45)
-	wing_mat.emission_energy_multiplier = 0.26
-
+	# 5. Articulated Flat-Wedge Wings (vibrant sky-blue + amber-coral tip)
 	_left_wing_pivot = Node3D.new()
-	_left_wing_pivot.position = Vector3(-0.02, 0.04, 0.34)
+	_left_wing_pivot.position = Vector3(0.06, 0.08, 0.26)
 	_rig_root.add_child(_left_wing_pivot)
-	var lwing := MeshInstance3D.new()
-	var wmesh := BoxMesh.new()
-	wmesh.size = Vector3(0.58, 0.07, 0.66)
-	lwing.mesh = wmesh
-	lwing.position = Vector3(-0.08, 0.0, 0.28)
-	lwing.rotation = Vector3(0.0, -0.22, 0.0)
-	lwing.material_override = wing_mat
-	_left_wing_pivot.add_child(lwing)
+	_attach_flat_wedge_wing(_left_wing_pivot, 1.0, mat_cobalt, mat_wing_tip)
 
 	_right_wing_pivot = Node3D.new()
-	_right_wing_pivot.position = Vector3(-0.02, 0.04, -0.34)
+	_right_wing_pivot.position = Vector3(0.06, 0.08, -0.26)
 	_rig_root.add_child(_right_wing_pivot)
-	var rwing := MeshInstance3D.new()
-	rwing.mesh = wmesh
-	rwing.position = Vector3(-0.08, 0.0, -0.28)
-	rwing.rotation = Vector3(0.0, 0.22, 0.0)
-	rwing.material_override = wing_mat
-	_right_wing_pivot.add_child(rwing)
+	_attach_flat_wedge_wing(_right_wing_pivot, -1.0, mat_cobalt, mat_wing_tip)
 
-	# Tail feathers
+	# 6. Crisp Geometric Tail Wedge
 	var tail := MeshInstance3D.new()
-	var tmesh := PrismMesh.new()
-	tmesh.size = Vector3(0.36, 0.26, 0.14)
-	tail.mesh = tmesh
-	tail.position = Vector3(-0.58, 0.05, 0.0)
-	tail.rotation = Vector3(0.0, 0.0, PI * 0.5)
-	tail.material_override = gold_mat
+	tail.mesh = _build_wedge_fin_mesh(Vector3(0.0, 0.0, 0.0), Vector3(-0.34, 0.14, 0.0), Vector3(-0.28, -0.04, 0.0), 0.07)
+	tail.position = Vector3(-0.54, 0.02, 0.0)
+	tail.material_override = mat_wing_tip
 	_rig_root.add_child(tail)
 
-	# Diegetic Suit Tier 0+: Twin RCS Thruster Backpack
-	_rcs_pack = Node3D.new()
-	_rig_root.add_child(_rcs_pack)
-	var metal_mat := StandardMaterial3D.new()
-	metal_mat.albedo_color = Color(0.76, 0.80, 0.86)
-	metal_mat.metallic = 0.65
-	metal_mat.roughness = 0.3
-	for s in [-0.15, 0.15]:
-		var tank := MeshInstance3D.new()
-		var cyl := CylinderMesh.new()
-		cyl.top_radius = 0.09
-		cyl.bottom_radius = 0.09
-		cyl.height = 0.36
-		tank.mesh = cyl
-		tank.position = Vector3(-0.34, 0.18, s)
-		tank.rotation = Vector3(0.0, 0.0, 0.45)
-		tank.material_override = metal_mat
-		_rcs_pack.add_child(tank)
+	# 7. Clean Continuous Ribbon Trail (world-space ImmediateMesh)
+	_ribbon_imm = ImmediateMesh.new()
+	_ribbon_mesh_inst = MeshInstance3D.new()
+	_ribbon_mesh_inst.top_level = true
+	_ribbon_mesh_inst.mesh = _ribbon_imm
+	var rmat := StandardMaterial3D.new()
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rmat.vertex_color_use_as_albedo = true
+	rmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_ribbon_mesh_inst.material_override = rmat
+	add_child(_ribbon_mesh_inst)
 
-	# Diegetic Suit Tier 2+: Ceramic Aerogel Belly Plates
-	_ceramic_plates = Node3D.new()
-	_ceramic_plates.visible = false
-	_rig_root.add_child(_ceramic_plates)
-	var ceramic_mat := StandardMaterial3D.new()
-	ceramic_mat.albedo_color = Color(0.95, 0.94, 0.90)
-	ceramic_mat.roughness = 0.25
-	var belly := MeshInstance3D.new()
-	var bplate := SphereMesh.new()
-	bplate.radius = 0.36
-	bplate.height = 0.34
-	belly.mesh = bplate
-	belly.position = Vector3(0.06, -0.24, 0.0)
-	belly.scale = Vector3(1.3, 0.45, 0.95)
-	belly.material_override = ceramic_mat
-	_ceramic_plates.add_child(belly)
+	# 8. IASA Equipment Root (hidden completely in Act I BARE state)
+	_suit_root = Node3D.new()
+	_suit_root.name = "IASASuitRoot"
+	_suit_root.visible = false
+	_rig_root.add_child(_suit_root)
 
-	# Diegetic Suit Tier 3+: Heavy-G Golden Exo-Halo
-	_exo_halo = Node3D.new()
-	_exo_halo.visible = false
-	_exo_halo.position = Vector3(-0.44, 0.16, 0.0)
-	_rig_root.add_child(_exo_halo)
-	var halo_mesh := MeshInstance3D.new()
-	var torus := TorusMesh.new()
-	torus.inner_radius = 0.34
-	torus.outer_radius = 0.40
-	halo_mesh.mesh = torus
-	halo_mesh.rotation = Vector3(0.0, 0.0, PI * 0.5)
-	halo_mesh.material_override = gold_mat
-	_exo_halo.add_child(halo_mesh)
+	# Sleek Gold-Foil Poncho
+	var poncho_mat := _make_toon_mat(Color(0.98, 0.78, 0.24), 0.75, 0.28)
+	_poncho_mesh = MeshInstance3D.new()
+	var pcyl := CylinderMesh.new()
+	pcyl.top_radius = 0.25
+	pcyl.bottom_radius = 0.43
+	pcyl.height = 0.44
+	pcyl.radial_segments = 18
+	_poncho_mesh.mesh = pcyl
+	_poncho_mesh.position = Vector3(0.02, 0.04, 0.0)
+	_poncho_mesh.rotation = Vector3(0.0, 0.0, 1.32)
+	_poncho_mesh.material_override = poncho_mat
+	_suit_root.add_child(_poncho_mesh)
 
-	# Diegetic Suit Tier 4: Deep-Space Ion Stabilizer Rings
-	_ion_rings = Node3D.new()
-	_ion_rings.visible = false
-	_ion_rings.position = Vector3(-0.48, 0.16, 0.0)
-	_rig_root.add_child(_ion_rings)
-	var cyan_mat := StandardMaterial3D.new()
-	cyan_mat.albedo_color = Color(0.45, 0.95, 1.0)
-	cyan_mat.emission_enabled = true
-	cyan_mat.emission = Color(0.35, 0.92, 1.0)
-	cyan_mat.emission_energy_multiplier = 1.6
-	var ion_m := MeshInstance3D.new()
-	var itorus := TorusMesh.new()
-	itorus.inner_radius = 0.48
-	itorus.outer_radius = 0.52
-	ion_m.mesh = itorus
-	ion_m.rotation = Vector3(0.0, 0.0, PI * 0.5)
-	ion_m.material_override = cyan_mat
-	_ion_rings.add_child(ion_m)
+	# Curved Tinted Flight Visor
+	_visor_mesh = MeshInstance3D.new()
+	var vsph := SphereMesh.new()
+	vsph.radius = 0.31
+	vsph.height = 0.28
+	_visor_mesh.mesh = vsph
+	_visor_mesh.position = Vector3(0.38, 0.28, 0.0)
+	_visor_mesh.scale = Vector3(0.95, 0.56, 1.04)
+	var vmat := StandardMaterial3D.new()
+	vmat.albedo_color = Color(0.32, 0.88, 1.0, 0.48)
+	vmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	vmat.emission_enabled = true
+	vmat.emission = Color(0.45, 0.92, 1.0)
+	vmat.emission_energy_multiplier = 0.55
+	_visor_mesh.material_override = vmat
+	_suit_root.add_child(_visor_mesh)
 
-	# Power-up Visuals: Aerogel Heat Shield Bubble
+	# Compact Micro-Thruster Pack
+	_thruster_pack = Node3D.new()
+	_suit_root.add_child(_thruster_pack)
+	var pod_mat := _make_toon_mat(Color(0.94, 0.96, 0.99), 0.5, 0.25)
+	for s in [-0.12, 0.12]:
+		var pod := MeshInstance3D.new()
+		var pc := CylinderMesh.new()
+		pc.top_radius = 0.065
+		pc.bottom_radius = 0.075
+		pc.height = 0.28
+		pc.radial_segments = 12
+		pod.mesh = pc
+		pod.position = Vector3(-0.24, 0.18, s)
+		pod.rotation = Vector3(0.0, 0.0, 1.35)
+		pod.material_override = pod_mat
+		_thruster_pack.add_child(pod)
+
+	# Act II+ Power-Up Visuals & Plasma Bow-Shock Shell
 	_shield_bubble = MeshInstance3D.new()
 	_shield_bubble.visible = false
 	var smesh := SphereMesh.new()
 	smesh.radius = 0.88
 	smesh.height = 1.76
 	_shield_bubble.mesh = smesh
-	var shield_mat := StandardMaterial3D.new()
-	shield_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	shield_mat.albedo_color = Color(0.45, 0.92, 1.0, 0.24)
-	shield_mat.emission_enabled = true
-	shield_mat.emission = Color(0.45, 0.90, 1.0)
-	shield_mat.emission_energy_multiplier = 0.8
+	var shield_mat := _make_unshaded_mat(Color(0.45, 0.92, 1.0), 0.24)
 	shield_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_shield_bubble.material_override = shield_mat
-	_rig_root.add_child(_shield_bubble)
+	_suit_root.add_child(_shield_bubble)
 
-	# Power-up Visuals: Gyroscope Stabilizer Ring
 	_gyro_ring = MeshInstance3D.new()
 	_gyro_ring.visible = false
 	var gtorus := TorusMesh.new()
 	gtorus.inner_radius = 0.72
 	gtorus.outer_radius = 0.78
 	_gyro_ring.mesh = gtorus
-	var gmat := StandardMaterial3D.new()
-	gmat.albedo_color = Color(0.95, 0.85, 0.35)
-	gmat.emission_enabled = true
-	gmat.emission = Color(1.0, 0.86, 0.32)
-	gmat.emission_energy_multiplier = 1.2
-	_gyro_ring.material_override = gmat
-	_rig_root.add_child(_gyro_ring)
+	_gyro_ring.material_override = _make_toon_mat(Color(1.0, 0.86, 0.34), 0.7, 0.5)
+	_suit_root.add_child(_gyro_ring)
 
-	# Custom GLSL Hypersonic Re-Entry Plasma Bow-Shock Shell
 	_plasma_shell = MeshInstance3D.new()
+	_plasma_shell.visible = false
 	var pmesh := SphereMesh.new()
 	pmesh.radius = 0.70
 	pmesh.height = 1.40
@@ -670,34 +636,153 @@ func _build_procedural_rig() -> void:
 	_plasma_mat.shader = PLASMA_SHADER
 	_plasma_mat.set_shader_parameter("heat_intensity", 0.0)
 	_plasma_shell.material_override = _plasma_mat
-	_rig_root.add_child(_plasma_shell)
+	_suit_root.add_child(_plasma_shell)
 
-	# Sky-inspired Flowing Luminescent Scarf Ribbon (6 trailing segments in world space)
-	var scarf_container := Node3D.new()
-	scarf_container.name = "ScarfTrail"
-	scarf_container.top_level = true
-	add_child(scarf_container)
-	for i in range(6):
-		var seg := MeshInstance3D.new()
-		var sbox := BoxMesh.new()
-		var taper := lerpf(0.24, 0.07, float(i) / 5.0)
-		sbox.size = Vector3(0.32, 0.04, taper)
-		seg.mesh = sbox
-		var smat := StandardMaterial3D.new()
-		smat.albedo_color = Color(1.0, 0.80, 0.45)
-		smat.emission_enabled = true
-		smat.emission = Color(1.0, 0.76, 0.38)
-		smat.emission_energy_multiplier = lerpf(1.1, 0.35, float(i) / 5.0)
-		smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		smat.albedo_color.a = lerpf(0.95, 0.35, float(i) / 5.0)
-		seg.material_override = smat
-		scarf_container.add_child(seg)
-		_scarf_nodes.append(seg)
-		_scarf_points.append(Vector3.ZERO)
+
+func _attach_flat_wedge_wing(pivot: Node3D, z_sign: float, main_mat: Material, tip_mat: Material) -> void:
+	var root_w := MeshInstance3D.new()
+	root_w.mesh = _build_wing_wedge_mesh(0.44, 0.56 * z_sign, 0.05)
+	root_w.material_override = main_mat
+	pivot.add_child(root_w)
+
+	var tip_w := MeshInstance3D.new()
+	tip_w.mesh = _build_wing_wedge_mesh(0.24, 0.28 * z_sign, 0.04)
+	tip_w.position = Vector3(-0.18, 0.002, 0.52 * z_sign)
+	tip_w.material_override = tip_mat
+	pivot.add_child(tip_w)
+
+
+func _build_teardrop_mesh(max_r: float, length: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(0)
+	var rings := 16
+	var segs := 20
+	var half_l := length * 0.5
+
+	for i in range(rings):
+		var u0 := float(i) / float(rings)
+		var u1 := float(i + 1) / float(rings)
+		# Teardrop profile: rounded front (u=1 -> +X), sleek tapered tail (u=0 -> -X)
+		var x0 := lerpf(-half_l, half_l, u0)
+		var x1 := lerpf(-half_l, half_l, u1)
+		var r0 := max_r * pow(sin(u0 * PI), 0.72) * lerpf(0.48, 1.12, u0)
+		var r1 := max_r * pow(sin(u1 * PI), 0.72) * lerpf(0.48, 1.12, u1)
+
+		for j in range(segs):
+			var a0 := float(j) / float(segs) * TAU
+			var a1 := float(j + 1) / float(segs) * TAU
+			var p00 := Vector3(x0, cos(a0) * r0 * 0.86, sin(a0) * r0 * 0.90)
+			var p01 := Vector3(x0, cos(a1) * r0 * 0.86, sin(a1) * r0 * 0.90)
+			var p10 := Vector3(x1, cos(a0) * r1 * 0.86, sin(a0) * r1 * 0.90)
+			var p11 := Vector3(x1, cos(a1) * r1 * 0.86, sin(a1) * r1 * 0.90)
+
+			st.add_vertex(p00)
+			st.add_vertex(p10)
+			st.add_vertex(p11)
+			st.add_vertex(p00)
+			st.add_vertex(p11)
+			st.add_vertex(p01)
+
+	st.generate_normals()
+	return st.commit()
+
+
+func _build_beak_half_mesh(len_x: float, height_y: float, is_top: bool) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sign_y := 1.0 if is_top else -1.0
+	var tip := Vector3(len_x, 0.0, 0.0)
+	var b_top := Vector3(0.0, height_y * sign_y, 0.0)
+	var b_left := Vector3(0.0, 0.0, 0.11)
+	var b_right := Vector3(0.0, 0.0, -0.11)
+
+	if is_top:
+		_add_tri(st, tip, b_left, b_top)
+		_add_tri(st, tip, b_top, b_right)
+		_add_tri(st, tip, b_right, b_left)
+		_add_tri(st, b_top, b_left, b_right)
+	else:
+		_add_tri(st, tip, b_top, b_left)
+		_add_tri(st, tip, b_right, b_top)
+		_add_tri(st, tip, b_left, b_right)
+		_add_tri(st, b_top, b_right, b_left)
+	return st.commit()
+
+
+func _build_wing_wedge_mesh(chord: float, span_z: float, half_t: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var lead_in := Vector3(chord * 0.5, 0.0, 0.0)
+	var trail_in := Vector3(-chord * 0.5, 0.0, 0.0)
+	var lead_out := Vector3(-chord * 0.05, 0.0, span_z)
+	var trail_out := Vector3(-chord * 0.65, 0.0, span_z)
+	var off := Vector3(0.0, half_t, 0.0)
+
+	# Top & Bottom flat-vector faces + perimeter bevel
+	var a := lead_in + off
+	var b := trail_in + off
+	var c := trail_out + off
+	var d := lead_out + off
+	var e := lead_in - off
+	var f := trail_in - off
+	var g := trail_out - off
+	var h := lead_out - off
+
+	if span_z >= 0.0:
+		_add_quad(st, a, d, c, b)
+		_add_quad(st, e, f, g, h)
+		_add_quad(st, a, e, h, d)
+		_add_quad(st, d, h, g, c)
+		_add_quad(st, c, g, f, b)
+		_add_quad(st, b, f, e, a)
+	else:
+		_add_quad(st, a, b, c, d)
+		_add_quad(st, e, h, g, f)
+		_add_quad(st, a, d, h, e)
+		_add_quad(st, d, c, g, h)
+		_add_quad(st, c, b, f, g)
+		_add_quad(st, b, a, e, f)
+	return st.commit()
+
+
+func _build_wedge_fin_mesh(p0: Vector3, p1: Vector3, p2: Vector3, half_z: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var z_off := Vector3(0.0, 0.0, half_z)
+	var f0 := p0 + z_off
+	var f1 := p1 + z_off
+	var f2 := p2 + z_off
+	var b0 := p0 - z_off
+	var b1 := p1 - z_off
+	var b2 := p2 - z_off
+
+	_add_tri(st, f0, f1, f2)
+	_add_tri(st, b0, b2, b1)
+	_add_quad(st, f0, b0, b1, f1)
+	_add_quad(st, f1, b1, b2, f2)
+	_add_quad(st, f2, b2, b0, f0)
+	return st.commit()
+
+
+func _add_tri(st: SurfaceTool, v0: Vector3, v1: Vector3, v2: Vector3) -> void:
+	var n := (v1 - v0).cross(v2 - v0).normalized()
+	if n.length_squared() < 0.0001:
+		n = Vector3.UP
+	st.set_normal(n)
+	st.add_vertex(v0)
+	st.set_normal(n)
+	st.add_vertex(v1)
+	st.set_normal(n)
+	st.add_vertex(v2)
+
+
+func _add_quad(st: SurfaceTool, v0: Vector3, v1: Vector3, v2: Vector3, v3: Vector3) -> void:
+	_add_tri(st, v0, v1, v2)
+	_add_tri(st, v0, v2, v3)
 
 
 func _build_particles() -> void:
-	# 1. Cold-gas RCS Upward Thruster Puff (Moon)
 	_rcs_up_particles = _make_particle_emitter(
 		Color(0.84, 0.94, 1.0, 0.85),
 		Vector3(-0.35, -1.0, 0.0),
@@ -706,7 +791,6 @@ func _build_particles() -> void:
 	_rcs_up_particles.position = Vector3(-0.28, -0.22, 0.0)
 	_rig_root.add_child(_rcs_up_particles)
 
-	# 2. Cold-gas RCS Retro-Brake Puff (Moon)
 	_rcs_brake_particles = _make_particle_emitter(
 		Color(0.84, 0.94, 1.0, 0.85),
 		Vector3(1.0, -0.15, 0.0),
@@ -715,7 +799,6 @@ func _build_particles() -> void:
 	_rcs_brake_particles.position = Vector3(0.45, -0.05, 0.0)
 	_rig_root.add_child(_rcs_brake_particles)
 
-	# 3. Hypersonic Re-Entry Embers
 	_ember_particles = _make_particle_emitter(
 		Color(1.0, 0.74, 0.30, 0.95),
 		Vector3(-1.0, 0.12, 0.0),
@@ -724,7 +807,6 @@ func _build_particles() -> void:
 	_ember_particles.position = Vector3(0.1, 0.0, 0.0)
 	_rig_root.add_child(_ember_particles)
 
-	# 4. Orbital / Ion Booster Plume
 	_booster_particles = _make_particle_emitter(
 		Color(0.55, 0.90, 1.0, 0.92),
 		Vector3(-1.0, 0.0, 0.0),
@@ -765,10 +847,7 @@ func _make_particle_emitter(
 	var mesh := SphereMesh.new()
 	mesh.radius = radius
 	mesh.height = radius * 2.0
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = col
+	var mat := _make_unshaded_mat(col, col.a)
 	mesh.material = mat
 	p.draw_pass_1 = mesh
 	return p
@@ -780,24 +859,37 @@ func _emit_rcs_puff(emitter: GPUParticles3D) -> void:
 		emitter.emitting = true
 
 
-func _reset_scarf() -> void:
-	for i in range(_scarf_points.size()):
-		_scarf_points[i] = global_position + Vector3(-0.35 * float(i + 1), 0.0, 0.0)
+func _reset_ribbon() -> void:
+	_ribbon_points.clear()
+	for i in range(RIBBON_POINTS):
+		_ribbon_points.append(global_position + Vector3(-0.18 * float(i), 0.02, 0.0))
 
 
-func _update_scarf(delta: float) -> void:
-	if _scarf_nodes.is_empty():
+func _update_ribbon(delta: float) -> void:
+	if _ribbon_imm == null:
 		return
-	var anchor := global_position + Vector3(-0.36, 0.12, 0.0)
-	for i in range(_scarf_points.size()):
-		var target := anchor if i == 0 else _scarf_points[i - 1]
-		var drift := Vector3(-0.26, sin(_time * 7.0 - float(i) * 0.9) * 0.05, cos(_time * 4.2 - float(i)) * 0.03)
-		var desired := target + drift
-		_scarf_points[i] = _scarf_points[i].lerp(desired, clampf(delta * 20.0, 0.0, 1.0))
-		_scarf_nodes[i].global_position = _scarf_points[i]
-		var to_prev := target - _scarf_points[i]
-		if to_prev.length_squared() > 0.0001:
-			_scarf_nodes[i].rotation.z = atan2(to_prev.y, maxf(absf(to_prev.x), 0.05))
+	var anchor := global_position + Vector3(-0.46, 0.02, 0.0)
+	if _ribbon_points.is_empty():
+		_reset_ribbon()
+	_ribbon_points[0] = anchor
+	for i in range(1, _ribbon_points.size()):
+		var prev := _ribbon_points[i - 1]
+		var drift := Vector3(-0.22, sin(_time * 6.5 - float(i) * 0.55) * 0.015, 0.0)
+		_ribbon_points[i] = _ribbon_points[i].lerp(prev + drift, clampf(delta * 24.0, 0.0, 1.0))
+
+	_ribbon_imm.clear_surfaces()
+	_ribbon_imm.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	var base_col := Color(1.0, 0.94, 0.78) if _suit_state == GameState.SuitState.BARE else Color(0.55, 0.92, 1.0)
+	for i in range(_ribbon_points.size()):
+		var t := float(i) / float(_ribbon_points.size() - 1)
+		var half_w := lerpf(0.085, 0.008, t)
+		var alpha := lerpf(0.68, 0.0, t)
+		var p := _ribbon_points[i]
+		_ribbon_imm.surface_set_color(Color(base_col.r, base_col.g, base_col.b, alpha))
+		_ribbon_imm.surface_add_vertex(p + Vector3(0.0, half_w, 0.0))
+		_ribbon_imm.surface_set_color(Color(base_col.r, base_col.g, base_col.b, alpha))
+		_ribbon_imm.surface_add_vertex(p + Vector3(0.0, -half_w, 0.0))
+	_ribbon_imm.surface_end()
 
 
 func _emit_powerups() -> void:

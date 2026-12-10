@@ -1,12 +1,11 @@
 class_name Planets
 extends RefCounted
-## True planetary physics constants (scaled cleanly to Godot world units while preserving
-## authentic relative ratios) + Sky-inspired visual lighting, plasma re-entry spectra,
-## boss/set-piece metadata, and Sloppy Field Logbook educational cards.
+## True planetary physics constants (scaled consistently to Godot world units while preserving
+## authentic relative ratios) + flat-vector-in-3D coastal & planetary palettes.
 
 const PLAYABLE_ORDER: Array[String] = [
-	"moon",
 	"earth",
+	"moon",
 	"mars",
 	"venus",
 	"jupiter",
@@ -16,18 +15,71 @@ const PLAYABLE_ORDER: Array[String] = [
 ]
 
 # Consistent world scaling: 1.0 m/s^2 real gravity -> WORLD_GRAVITY_SCALE Godot units/s^2
-# Keeps 1.62 m/s^2 (Moon) dreamy and floaty while 24.79 m/s^2 (Jupiter) feels authentically heavy.
-const WORLD_GRAVITY_SCALE := 1.42
+# Earth (9.81 m/s^2) = 12.95 u/s^2 for buoyant, responsive coastal flight while keeping
+# Moon (1.62 m/s^2) floaty and Jupiter (24.79 m/s^2) authentically heavy.
+const WORLD_GRAVITY_SCALE := 1.32
 const BIRD_REF_AREA_M2 := 0.28
 const BIRD_BASE_CD := 0.42
-const FLIGHT_CEILING_Y := 6.8
-const FLIGHT_FLOOR_Y := -5.4
+const FLIGHT_CEILING_Y := 6.6
+const FLIGHT_FLOOR_Y := -5.1
 
 const DATA: Dictionary = {
-	"moon": {
-		"id": "moon",
+	"earth": {
+		"id": "earth",
 		"chapter": 1,
 		"act": 1,
+		"name": "Earth",
+		"subtitle": "Coastal Cliffs",
+		"gravity_m_s2": 9.81,
+		"pressure_atm": 1.0,
+		"base_density_kg_m3": 1.225,
+		"scale_height_km": 8.5,
+		"airless": false,
+		"ambient_heat": 0.0,
+		"drag_scale": 0.85,
+		"flap_impulse": 7.6,
+		"rcs_horizontal_impulse": 0.0,
+		"cruise_speed": 7.8,
+		"max_fall_speed": 11.2,
+		"obstacle_spacing": 12.2,
+		"gap_height": 4.5,
+		"stage_distance": 165.0,
+		"has_boss": false,
+		"finale_type": "thermal_ascent",
+		"finale_name": "Coastal Thermal Ascent",
+		"has_rings": false,
+		"axial_tilt_deg": 23.4,
+		"wind_shear_layers": [
+			{"y_min": -1.2, "y_max": 2.8, "force_x": 0.45, "force_y": 0.85, "label": "Sea Breeze"},
+		],
+		# Flat-vector warm golden coast palette
+		"sky_top": Color(0.14, 0.42, 0.80),
+		"sky_mid": Color(0.42, 0.77, 0.90),
+		"sky_horizon": Color(1.0, 0.75, 0.48),
+		"sun_color": Color(1.0, 0.94, 0.78),
+		"sun_energy": 1.9,
+		"ambient_color": Color(0.62, 0.76, 0.92),
+		"planet_primary": Color(0.18, 0.56, 0.78),
+		"planet_secondary": Color(0.24, 0.64, 0.48),
+		"planet_accent": Color(1.0, 0.94, 0.84),
+		"atmo_color": Color(0.45, 0.82, 0.98),
+		"atmo_intensity": 1.0,
+		"cloud_color": Color(1.0, 0.97, 0.92, 0.96),
+		"cloud_density": 0.65,
+		"plasma_core": Color(1.0, 0.92, 0.68),
+		"plasma_edge": Color(1.0, 0.42, 0.12),
+		"entry_caption": "",
+		"escape_caption": "",
+		"logbook": {
+			"headline": "1.0 g Baseline · 1.0 atm Nitrogen-Oxygen",
+			"weight_note": "A 10 kg bird weighs exactly 10.0 kg here.",
+			"physics_fact": "Air density drops exponentially with altitude (scale height 8.5 km). Coastal updrafts and thick sea-level air cushion every wingbeat.",
+		},
+	},
+	"moon": {
+		"id": "moon",
+		"chapter": 3,
+		"act": 2,
 		"name": "Moon",
 		"subtitle": "Sea of Tranquility",
 		"gravity_m_s2": 1.62,
@@ -50,83 +102,33 @@ const DATA: Dictionary = {
 		"has_rings": false,
 		"axial_tilt_deg": 1.5,
 		"wind_shear_layers": [],
-		# Visual Sky-inspired palette
-		"sky_top": Color(0.015, 0.02, 0.045),
-		"sky_horizon": Color(0.06, 0.08, 0.14),
+		"sky_top": Color(0.02, 0.03, 0.07),
+		"sky_mid": Color(0.04, 0.06, 0.12),
+		"sky_horizon": Color(0.08, 0.11, 0.20),
 		"sun_color": Color(1.0, 0.97, 0.90),
-		"sun_energy": 2.4,
-		"ambient_color": Color(0.18, 0.22, 0.34),
-		"planet_primary": Color(0.62, 0.63, 0.67),
-		"planet_secondary": Color(0.36, 0.38, 0.43),
-		"planet_accent": Color(0.84, 0.85, 0.89),
+		"sun_energy": 2.2,
+		"ambient_color": Color(0.24, 0.28, 0.42),
+		"planet_primary": Color(0.62, 0.64, 0.70),
+		"planet_secondary": Color(0.38, 0.40, 0.46),
+		"planet_accent": Color(0.86, 0.88, 0.92),
 		"atmo_color": Color(0.45, 0.62, 0.95),
-		"atmo_intensity": 0.14,
+		"atmo_intensity": 0.12,
 		"cloud_color": Color(0.75, 0.8, 0.9, 0.0),
 		"cloud_density": 0.0,
 		"plasma_core": Color(0.75, 0.90, 1.0),
 		"plasma_edge": Color(0.28, 0.55, 1.0),
 		"entry_caption": "No air to hold a wing. Only quiet inertia and cold-gas whispers.",
-		"escape_caption": "Earth rises like a lantern—warm air waits across the dark.",
+		"escape_caption": "Beyond the quiet craters, Mars glows like an ember.",
 		"logbook": {
 			"headline": "1/6th Earth Gravity · Vacuum",
 			"weight_note": "A 10 kg bird weighs only 1.6 kg here.",
 			"physics_fact": "With 0 atm of air, wings create zero lift and zero drag. Once you thrust forward, Newton's First Law keeps you gliding until you counter-thrust.",
 		},
 	},
-	"earth": {
-		"id": "earth",
-		"chapter": 2,
-		"act": 1,
-		"name": "Earth",
-		"subtitle": "Golden-Hour Cloud Sea",
-		"gravity_m_s2": 9.81,
-		"pressure_atm": 1.0,
-		"base_density_kg_m3": 1.225,
-		"scale_height_km": 8.5,
-		"airless": false,
-		"ambient_heat": 0.08,
-		"drag_scale": 1.0,
-		"flap_impulse": 8.6,
-		"rcs_horizontal_impulse": 0.0,
-		"cruise_speed": 8.0,
-		"max_fall_speed": 13.5,
-		"obstacle_spacing": 11.0,
-		"gap_height": 4.2,
-		"stage_distance": 155.0,
-		"has_boss": false,
-		"finale_type": "thermal_ascent",
-		"finale_name": "Golden-Hour Thermal Ascent",
-		"has_rings": false,
-		"axial_tilt_deg": 23.4,
-		"wind_shear_layers": [
-			{"y_min": 2.2, "y_max": 5.2, "force_x": 0.9, "force_y": 1.4, "label": "Warm Thermal"},
-		],
-		"sky_top": Color(0.14, 0.34, 0.68),
-		"sky_horizon": Color(0.98, 0.68, 0.42),
-		"sun_color": Color(1.0, 0.86, 0.64),
-		"sun_energy": 2.8,
-		"ambient_color": Color(0.45, 0.56, 0.72),
-		"planet_primary": Color(0.18, 0.46, 0.74),
-		"planet_secondary": Color(0.32, 0.64, 0.45),
-		"planet_accent": Color(0.98, 0.93, 0.84),
-		"atmo_color": Color(0.48, 0.76, 1.0),
-		"atmo_intensity": 1.15,
-		"cloud_color": Color(1.0, 0.92, 0.82, 0.88),
-		"cloud_density": 0.75,
-		"plasma_core": Color(1.0, 0.92, 0.68),
-		"plasma_edge": Color(1.0, 0.42, 0.12),
-		"entry_caption": "Golden air catches your feathers. For the first time, the sky lifts back.",
-		"escape_caption": "Beyond the blue limb, a rust-red lantern calls across the void.",
-		"logbook": {
-			"headline": "1.0 g Baseline · 1.0 atm Nitrogen-Oxygen",
-			"weight_note": "A 10 kg bird weighs exactly 10.0 kg here.",
-			"physics_fact": "Air density drops exponentially with altitude (scale height 8.5 km). Dense lower air cushions flaps and warms incoming spacecraft into glowing orange plasma.",
-		},
-	},
 	"mars": {
 		"id": "mars",
-		"chapter": 3,
-		"act": 1,
+		"chapter": 4,
+		"act": 2,
 		"name": "Mars",
 		"subtitle": "Crimson Dust Canyons",
 		"gravity_m_s2": 3.72,
@@ -153,14 +155,15 @@ const DATA: Dictionary = {
 		"wind_shear_layers": [
 			{"y_min": -3.5, "y_max": -0.5, "force_x": -1.4, "force_y": 0.8, "label": "Dust Gust"},
 		],
-		"sky_top": Color(0.24, 0.14, 0.16),
-		"sky_horizon": Color(0.86, 0.45, 0.28),
-		"sun_color": Color(1.0, 0.78, 0.62),
-		"sun_energy": 2.2,
-		"ambient_color": Color(0.55, 0.32, 0.25),
-		"planet_primary": Color(0.76, 0.34, 0.22),
-		"planet_secondary": Color(0.46, 0.20, 0.15),
-		"planet_accent": Color(0.95, 0.68, 0.48),
+		"sky_top": Color(0.24, 0.14, 0.18),
+		"sky_mid": Color(0.56, 0.30, 0.24),
+		"sky_horizon": Color(0.92, 0.52, 0.32),
+		"sun_color": Color(1.0, 0.82, 0.66),
+		"sun_energy": 2.0,
+		"ambient_color": Color(0.60, 0.36, 0.28),
+		"planet_primary": Color(0.80, 0.36, 0.24),
+		"planet_secondary": Color(0.50, 0.22, 0.16),
+		"planet_accent": Color(0.96, 0.70, 0.50),
 		"atmo_color": Color(0.96, 0.56, 0.36),
 		"atmo_intensity": 0.68,
 		"cloud_color": Color(0.92, 0.54, 0.38, 0.45),
@@ -177,7 +180,7 @@ const DATA: Dictionary = {
 	},
 	"venus": {
 		"id": "venus",
-		"chapter": 4,
+		"chapter": 5,
 		"act": 2,
 		"name": "Venus",
 		"subtitle": "Amber Sulfuric Cloud Sea",
@@ -207,15 +210,16 @@ const DATA: Dictionary = {
 			{"y_min": 2.5, "y_max": 5.5, "force_x": -2.2, "force_y": -0.5, "label": "Super-Rotation Wind"},
 		],
 		"sky_top": Color(0.42, 0.24, 0.08),
-		"sky_horizon": Color(1.0, 0.72, 0.26),
+		"sky_mid": Color(0.76, 0.48, 0.16),
+		"sky_horizon": Color(1.0, 0.74, 0.28),
 		"sun_color": Color(1.0, 0.90, 0.62),
-		"sun_energy": 2.6,
-		"ambient_color": Color(0.74, 0.48, 0.20),
+		"sun_energy": 2.4,
+		"ambient_color": Color(0.76, 0.52, 0.24),
 		"planet_primary": Color(0.92, 0.64, 0.24),
 		"planet_secondary": Color(0.68, 0.36, 0.12),
 		"planet_accent": Color(1.0, 0.88, 0.56),
 		"atmo_color": Color(1.0, 0.78, 0.34),
-		"atmo_intensity": 1.55,
+		"atmo_intensity": 1.45,
 		"cloud_color": Color(1.0, 0.78, 0.36, 0.92),
 		"cloud_density": 1.0,
 		"plasma_core": Color(1.0, 0.98, 0.88),
@@ -230,8 +234,8 @@ const DATA: Dictionary = {
 	},
 	"jupiter": {
 		"id": "jupiter",
-		"chapter": 5,
-		"act": 2,
+		"chapter": 6,
+		"act": 3,
 		"name": "Jupiter",
 		"subtitle": "Banded Jet Streams",
 		"gravity_m_s2": 24.79,
@@ -241,7 +245,7 @@ const DATA: Dictionary = {
 		"airless": false,
 		"ambient_heat": 0.26,
 		"drag_scale": 1.15,
-		"flap_impulse": 13.8,
+		"flap_impulse": 13.4,
 		"rcs_horizontal_impulse": 0.0,
 		"cruise_speed": 9.4,
 		"max_fall_speed": 20.5,
@@ -260,10 +264,11 @@ const DATA: Dictionary = {
 			{"y_min": -3.8, "y_max": -0.6, "force_x": -3.0, "force_y": -1.2, "label": "Westward Belt"},
 		],
 		"sky_top": Color(0.18, 0.11, 0.09),
-		"sky_horizon": Color(0.92, 0.56, 0.34),
+		"sky_mid": Color(0.56, 0.32, 0.20),
+		"sky_horizon": Color(0.94, 0.58, 0.36),
 		"sun_color": Color(1.0, 0.88, 0.74),
-		"sun_energy": 2.3,
-		"ambient_color": Color(0.56, 0.38, 0.28),
+		"sun_energy": 2.2,
+		"ambient_color": Color(0.58, 0.40, 0.30),
 		"planet_primary": Color(0.84, 0.56, 0.36),
 		"planet_secondary": Color(0.54, 0.24, 0.16),
 		"planet_accent": Color(0.96, 0.86, 0.70),
@@ -283,8 +288,8 @@ const DATA: Dictionary = {
 	},
 	"saturn": {
 		"id": "saturn",
-		"chapter": 6,
-		"act": 2,
+		"chapter": 7,
+		"act": 3,
 		"name": "Saturn",
 		"subtitle": "Shimmering Ring Plane",
 		"gravity_m_s2": 10.44,
@@ -294,7 +299,7 @@ const DATA: Dictionary = {
 		"airless": false,
 		"ambient_heat": 0.06,
 		"drag_scale": 0.72,
-		"flap_impulse": 8.9,
+		"flap_impulse": 8.6,
 		"rcs_horizontal_impulse": 0.0,
 		"cruise_speed": 8.6,
 		"max_fall_speed": 14.0,
@@ -314,10 +319,11 @@ const DATA: Dictionary = {
 			{"y_min": -4.0, "y_max": -1.0, "force_x": 0.8, "force_y": 2.4, "label": "Cryo Plume Updraft"},
 		],
 		"sky_top": Color(0.14, 0.15, 0.24),
+		"sky_mid": Color(0.48, 0.46, 0.42),
 		"sky_horizon": Color(0.92, 0.82, 0.58),
 		"sun_color": Color(1.0, 0.94, 0.78),
-		"sun_energy": 2.1,
-		"ambient_color": Color(0.54, 0.52, 0.46),
+		"sun_energy": 2.0,
+		"ambient_color": Color(0.56, 0.54, 0.48),
 		"planet_primary": Color(0.90, 0.80, 0.56),
 		"planet_secondary": Color(0.68, 0.58, 0.38),
 		"planet_accent": Color(0.98, 0.94, 0.82),
@@ -337,7 +343,7 @@ const DATA: Dictionary = {
 	},
 	"uranus": {
 		"id": "uranus",
-		"chapter": 7,
+		"chapter": 8,
 		"act": 3,
 		"name": "Uranus",
 		"subtitle": "Tilted Cyan Horizon",
@@ -348,7 +354,7 @@ const DATA: Dictionary = {
 		"airless": false,
 		"ambient_heat": 0.02,
 		"drag_scale": 0.92,
-		"flap_impulse": 8.2,
+		"flap_impulse": 8.0,
 		"rcs_horizontal_impulse": 0.0,
 		"cruise_speed": 9.0,
 		"max_fall_speed": 13.0,
@@ -367,10 +373,11 @@ const DATA: Dictionary = {
 			{"y_min": -4.2, "y_max": -0.8, "force_x": 2.6, "force_y": 1.5, "label": "Cyan Crosswind"},
 		],
 		"sky_top": Color(0.05, 0.20, 0.30),
+		"sky_mid": Color(0.22, 0.56, 0.66),
 		"sky_horizon": Color(0.48, 0.88, 0.92),
 		"sun_color": Color(0.84, 0.96, 1.0),
-		"sun_energy": 1.9,
-		"ambient_color": Color(0.32, 0.64, 0.72),
+		"sun_energy": 1.8,
+		"ambient_color": Color(0.36, 0.66, 0.74),
 		"planet_primary": Color(0.46, 0.84, 0.88),
 		"planet_secondary": Color(0.24, 0.56, 0.66),
 		"planet_accent": Color(0.82, 0.98, 1.0),
@@ -401,7 +408,7 @@ const DATA: Dictionary = {
 		"airless": false,
 		"ambient_heat": 0.05,
 		"drag_scale": 1.08,
-		"flap_impulse": 9.3,
+		"flap_impulse": 9.0,
 		"rcs_horizontal_impulse": 0.0,
 		"cruise_speed": 9.8,
 		"max_fall_speed": 15.2,
@@ -420,10 +427,11 @@ const DATA: Dictionary = {
 			{"y_min": -4.2, "y_max": -1.0, "force_x": 3.6, "force_y": 1.8, "label": "Abyssal Updraft"},
 		],
 		"sky_top": Color(0.02, 0.05, 0.18),
+		"sky_mid": Color(0.08, 0.20, 0.54),
 		"sky_horizon": Color(0.18, 0.42, 0.92),
 		"sun_color": Color(0.76, 0.88, 1.0),
-		"sun_energy": 1.8,
-		"ambient_color": Color(0.16, 0.30, 0.68),
+		"sun_energy": 1.7,
+		"ambient_color": Color(0.20, 0.34, 0.70),
 		"planet_primary": Color(0.14, 0.32, 0.82),
 		"planet_secondary": Color(0.06, 0.14, 0.46),
 		"planet_accent": Color(0.56, 0.78, 1.0),
@@ -445,7 +453,7 @@ const DATA: Dictionary = {
 
 
 static func get_planet(planet_id: String) -> Dictionary:
-	return DATA.get(planet_id, DATA["moon"])
+	return DATA.get(planet_id, DATA["earth"])
 
 
 static func get_next_planet_id(planet_id: String) -> String:
@@ -461,7 +469,6 @@ static func compute_air_density(planet: Dictionary, altitude_y: float) -> float:
 		return 0.0
 	var rho0: float = float(planet.get("base_density_kg_m3", 1.0))
 	var scale_h_km: float = maxf(float(planet.get("scale_height_km", 10.0)), 1.0)
-	# Map playable flight band [-5.4 .. +6.8] to 0 .. 24 km altitude window
 	var h_km := clampf((altitude_y - FLIGHT_FLOOR_Y) * 1.9, 0.0, 32.0)
 	return rho0 * exp(-h_km / scale_h_km)
 
@@ -486,7 +493,6 @@ static func compute_quadratic_drag(planet: Dictionary, velocity: Vector2, altitu
 	var cd := BIRD_BASE_CD * cd_multiplier
 	var drag_scale: float = float(planet.get("drag_scale", 1.0))
 	var force_mag := 0.5 * rho * speed * speed * cd * BIRD_REF_AREA_M2 * drag_scale
-	# Clamp acceleration for numerical stability at extreme entry speeds
 	var accel_mag := minf(force_mag / 10.0, 14.0)
 	return -velocity.normalized() * accel_mag
 
@@ -498,7 +504,6 @@ static func sample_wind_shear(planet: Dictionary, altitude_y: float) -> Vector2:
 		var y_min: float = float(layer.get("y_min", -99.0))
 		var y_max: float = float(layer.get("y_max", 99.0))
 		if altitude_y >= y_min and altitude_y <= y_max:
-			# Soft edge blend so crossing wind-shear boundaries feels organic
 			var center := 0.5 * (y_min + y_max)
 			var half := maxf(0.5 * (y_max - y_min), 0.1)
 			var factor := clampf(1.0 - absf(altitude_y - center) / half * 0.45, 0.35, 1.0)

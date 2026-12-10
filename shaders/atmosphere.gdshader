@@ -14,18 +14,19 @@ void vertex() {
 }
 
 void fragment() {
-	// Front-culled outer atmosphere shell: use inverted view dot for glowing limb halo.
+	// Clean 2-tone cel-stepped Fresnel rim halo (zero noisy grain)
 	float ndotv = abs(dot(normalize(NORMAL), normalize(VIEW)));
 	float fresnel = pow(clamp(1.0 - ndotv, 0.0, 1.0), rim_power);
+	float cel_rim = mix(fresnel, smoothstep(0.32, 0.42, fresnel) * 0.85 + smoothstep(0.68, 0.78, fresnel) * 0.45, 0.55);
 
 	vec3 sun_dir = normalize(sun_direction);
 	float sun_dot = dot(normalize(world_normal), sun_dir);
-	float day_mask = smoothstep(-0.35, 0.55, sun_dot);
-	float terminator = exp(-pow((sun_dot - 0.08) * 3.2, 2.0));
+	float day_mask = smoothstep(-0.30, 0.50, sun_dot);
+	float terminator = smoothstep(0.0, 0.25, 0.25 - abs(sun_dot - 0.08));
 
 	vec3 col = mix(atmosphere_color.rgb, sunset_color.rgb, terminator * 0.65);
-	float glow = fresnel * (0.28 + 0.72 * day_mask) * intensity;
+	float glow = cel_rim * (0.28 + 0.72 * day_mask) * intensity;
 
 	ALBEDO = col * glow;
-	ALPHA = clamp(glow * 0.92, 0.0, 1.0);
+	ALPHA = clamp(glow * 0.90, 0.0, 1.0);
 }

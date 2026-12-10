@@ -1,10 +1,13 @@
 extends Node
-## Persistent progression, chapter/cinema launch state, diegetic suit tier, and settings.
+## Persistent progression, strict Act I locking (with hidden F12 debug toggle),
+## bare vs IASA-suited visual state, and audio/arc settings.
 
 signal state_changed
 signal logbook_unlocked(planet_id: String)
 signal ghost_arc_toggled(enabled: bool)
 signal audio_muted_changed(muted: bool)
+signal debug_unlock_changed(unlocked: bool)
+signal suit_state_changed(state: int)
 
 const SAVE_PATH := "user://save.json"
 const BIRD_MASS_KG := 10.0
@@ -16,12 +19,21 @@ enum LaunchMode {
 	BOSS_ENCOUNTER,
 }
 
-var current_planet_id: String = "moon"
-var launch_mode: LaunchMode = LaunchMode.STORY_PROLOGUE
+enum SuitState {
+	BARE,
+	IASA_SUITED,
+}
+
+var current_planet_id: String = "earth"
+var launch_mode: LaunchMode = LaunchMode.PLAY_CHAPTER
+var suit_state: SuitState = SuitState.BARE
 var story_furthest_chapter: int = 1
 var completed_planets: Dictionary = {}
 var unlocked_logbook: Dictionary = {}
 var best_scores: Dictionary = {}
+
+# Hidden debug toggle (F12): never saved, never active by default.
+var debug_unlock_all: bool = false
 
 # Player preferences
 var ghost_arc_enabled: bool = true
@@ -35,49 +47,83 @@ var checkpoint_at_boss: bool = false
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	load_save()
-	# Moon field logbook card starts discovered when prologue launches, others unlock on arrival/clear.
 	if unlocked_logbook.is_empty():
-		unlocked_logbook["moon"] = true
+		unlocked_logbook["earth"] = true
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F12:
+		debug_unlock_all = not debug_unlock_all
+		debug_unlock_changed.emit(debug_unlock_all)
+		state_changed.emit()
+
+
+func is_planet_unlocked(planet_id: String) -> bool:
+	return planet_id == "earth" or debug_unlock_all
+
+
+func is_act_one(planet_id: String = "") -> bool:
+	var pid := current_planet_id if planet_id.is_empty() else planet_id
+	var Planets = load("res://data/planets.gd")
+	var p: Dictionary = Planets.get_planet(pid)
+	return int(p.get("act", 1)) == 1
+
+
+func get_suit_state_for_planet(planet_id: String) -> SuitState:
+	if is_act_one(planet_id):
+		return SuitState.BARE
+	return SuitState.IASA_SUITED
+
+
+func set_suit_state(state: SuitState) -> void:
+	suit_state = state
+	suit_state_changed.emit(suit_state)
 
 
 func get_suit_tier_for_planet(planet_id: String) -> int:
-	## Diegetic suit upgrade tier (0..4) progressing organically across the Solar System.
 	match planet_id:
+		"earth":
+			return 0
 		"moon":
-			return 0 # Cold-gas RCS pack & lunar visor
-		"earth", "mars":
-			return 1 # Golden-weave solar wings & dust filter
+			return 1
+		"mars":
+			return 2
 		"venus":
-			return 2 # White ceramic aerogel plates & amber heat visor
+			return 2
 		"jupiter", "saturn":
-			return 3 # Heavy-G golden exo-halo & reinforced wing spars
+			return 3
 		"uranus", "neptune":
-			return 4 # Deep-space cryo-visor, luminous cyan scarf & ion stabilizer rings
-		_:
 			return 4
+		_:
+			return 0
 
 
 func get_bird_weight_kg(gravity_m_s2: float) -> float:
-	## Apparent weight in Earth-equivalent kilograms for a 10 kg Sloppy Bird.
 	return BIRD_MASS_KG * (gravity_m_s2 / 9.807)
 
 
 func start_story_from_beginning() -> void:
-	current_planet_id = "moon"
-	launch_mode = LaunchMode.STORY_PROLOGUE
+	current_planet_id = "earth"
+	launch_mode = LaunchMode.PLAY_CHAPTER
+	suit_state = SuitState.BARE
 	checkpoint_at_boss = false
 	reset_run_stats()
-	unlock_logbook("moon")
+	unlock_logbook("earth")
 	state_changed.emit()
 
 
 func continue_story() -> void:
+	if not debug_unlock_all:
+		start_story_from_beginning()
+		return
 	var Planets = load("res://data/planets.gd")
 	var order: Array[String] = Planets.PLAYABLE_ORDER
 	var idx := clampi(story_furthest_chapter - 1, 0, order.size() - 1)
 	current_planet_id = order[idx]
-	launch_mode = LaunchMode.STORY_PROLOGUE if idx == 0 and not completed_planets.has("moon") else LaunchMode.PLAY_CHAPTER
+	launch_mode = LaunchMode.PLAY_CHAPTER
+	suit_state = get_suit_state_for_planet(current_planet_id)
 	checkpoint_at_boss = false
 	reset_run_stats()
 	unlock_logbook(current_planet_id)
@@ -85,11 +131,16 @@ func continue_story() -> void:
 
 
 func select_chapter_launch(planet_id: String, mode: LaunchMode) -> void:
-	current_planet_id = planet_id
-	launch_mode = mode
-	checkpoint_at_boss = (mode == LaunchMode.BOSS_ENCOUNTER)
+	if not is_planet_unlocked(planet_id):
+		current_planet_id = "earth"
+		launch_mode = LaunchMode.PLAY_CHAPTER
+	else:
+		current_planet_id = planet_id
+		launch_mode = mode
+	suit_state = get_suit_state_for_planet(current_planet_id)
+	checkpoint_at_boss = (launch_mode == LaunchMode.BOSS_ENCOUNTER)
 	reset_run_stats()
-	unlock_logbook(planet_id)
+	unlock_logbook(current_planet_id)
 	state_changed.emit()
 
 
@@ -134,7 +185,7 @@ func set_audio_muted(muted: bool) -> void:
 
 
 func has_saved_story() -> bool:
-	return story_furthest_chapter > 1 or not completed_planets.is_empty()
+	return debug_unlock_all and (story_furthest_chapter > 1 or not completed_planets.is_empty())
 
 
 func save_game() -> void:
