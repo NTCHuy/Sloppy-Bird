@@ -8,6 +8,20 @@ extends CanvasLayer
 signal play_story_requested
 signal continue_story_requested
 signal chapter_launch_requested(planet_id: String, mode: GameState.LaunchMode)
+signal settings_requested
+
+
+class _GearIcon extends Control:
+	func _draw() -> void:
+		var c := size * 0.5
+		var col := Color(0.95, 0.97, 1.0, 0.92)
+		for i in range(8):
+			var a := float(i) * (TAU / 8.0)
+			var p0 := c + Vector2(cos(a), sin(a)) * 8.0
+			var p1 := c + Vector2(cos(a), sin(a)) * 12.5
+			draw_line(p0, p1, col, 3.6, true)
+		draw_arc(c, 8.2, 0.0, TAU, 24, col, 3.2, true)
+		draw_circle(c, 3.2, Color(0.05, 0.08, 0.16, 0.95))
 
 const PlanetsData = preload("res://data/planets.gd")
 const StoryActsData = preload("res://data/story_acts.gd")
@@ -74,6 +88,34 @@ func _build_ui() -> void:
 	lvb.alignment = BoxContainer.ALIGNMENT_CENTER
 	lvb.add_theme_constant_override("separation", 18)
 	_landing_root.add_child(lvb)
+
+	# Sleek Top-Right Gear Icon Button (safe-area aligned)
+	var gear_wrap := Control.new()
+	gear_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_landing_root.add_child(gear_wrap)
+
+	var gear_btn := Button.new()
+	gear_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	gear_btn.offset_left = -48
+	gear_btn.offset_top = 0
+	gear_btn.offset_right = 0
+	gear_btn.offset_bottom = 48
+	gear_btn.custom_minimum_size = Vector2(48, 48)
+	gear_btn.pressed.connect(func(): settings_requested.emit())
+	var gear_sb := StyleBoxFlat.new()
+	gear_sb.bg_color = Color(0.06, 0.10, 0.20, 0.62)
+	gear_sb.border_color = Color(1.0, 1.0, 1.0, 0.24)
+	gear_sb.set_border_width_all(1)
+	gear_sb.set_corner_radius_all(12)
+	gear_btn.add_theme_stylebox_override("normal", gear_sb)
+	gear_btn.add_theme_stylebox_override("hover", gear_sb)
+	gear_btn.add_theme_stylebox_override("pressed", gear_sb)
+	gear_wrap.add_child(gear_btn)
+
+	var g_icon := _GearIcon.new()
+	g_icon.set_anchors_preset(Control.PRESET_FULL_RECT)
+	g_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gear_btn.add_child(g_icon)
 
 	var title := Label.new()
 	title.text = "SLOPPY BIRD"

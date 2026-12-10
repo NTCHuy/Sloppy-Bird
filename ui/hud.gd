@@ -7,6 +7,7 @@ signal retry_requested(from_boss_checkpoint: bool)
 signal return_to_title_requested
 signal open_chapters_requested
 signal launch_next_chapter_requested(planet_id: String)
+signal settings_requested
 
 const PlanetsData = preload("res://data/planets.gd")
 const StoryActsData = preload("res://data/story_acts.gd")
@@ -53,6 +54,10 @@ var _visor_scanline: ColorRect
 var _act_one_complete_overlay: Control
 var _act_two_unlocked_overlay: Control
 var _act_complete_overlay: Control
+var _top_right_pause_overlay: Control
+var _fps_badge: PanelContainer
+var _fps_label: Label
+var _fps_timer: float = 0.0
 
 
 func _ready() -> void:
@@ -67,9 +72,17 @@ func _ready() -> void:
 	_act_one_complete_overlay.visible = false
 	_act_two_unlocked_overlay.visible = false
 	_act_complete_overlay.visible = false
+	_top_right_pause_overlay.visible = false
+	SettingsManager.settings_changed.connect(_on_settings_changed)
+	_on_settings_changed()
 
 
 func _process(delta: float) -> void:
+	if _fps_badge and _fps_badge.visible:
+		_fps_timer += delta
+		if _fps_timer >= 0.25:
+			_fps_timer = 0.0
+			_fps_label.text = "%d FPS" % Engine.get_frames_per_second()
 	if _moon_hints and _moon_hints.visible and _moon_hint_timer > 0.0:
 		_moon_hint_timer -= delta
 		if _moon_hint_timer <= 1.2:
@@ -93,6 +106,13 @@ func set_act_one_mode(is_act_one: bool) -> void:
 
 func set_gameplay_pausable(pausable: bool) -> void:
 	_can_pause = pausable
+	if _top_right_pause_overlay:
+		_top_right_pause_overlay.visible = pausable
+
+
+func _on_settings_changed() -> void:
+	if _fps_badge:
+		_fps_badge.visible = SettingsManager.show_fps
 
 
 func set_hud_visible(vis: bool) -> void:
@@ -572,6 +592,10 @@ func _build_ui() -> void:
 	)
 	pbtns.add_child(restart_btn)
 
+	var gfx_btn := _make_action_button("Graphics")
+	gfx_btn.pressed.connect(func(): settings_requested.emit())
+	pbtns.add_child(gfx_btn)
+
 	var title_btn := _make_action_button("Title")
 	title_btn.pressed.connect(func():
 		toggle_pause()
@@ -782,6 +806,67 @@ func _build_ui() -> void:
 		return_to_title_requested.emit()
 	)
 	avb.add_child(done_btn)
+
+	# 7. Safe-Area Top-Right Pause Button (visible during gameplay & cutscenes, even in Act I)
+	_top_right_pause_overlay = MarginContainer.new()
+	_top_right_pause_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_top_right_pause_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_right_pause_overlay.add_theme_constant_override("margin_left", 24)
+	_top_right_pause_overlay.add_theme_constant_override("margin_right", 24)
+	_top_right_pause_overlay.add_theme_constant_override("margin_top", 18)
+	_top_right_pause_overlay.add_theme_constant_override("margin_bottom", 18)
+	_top_right_pause_overlay.visible = false
+	add_child(_top_right_pause_overlay)
+
+	var tr_ctrl := Control.new()
+	tr_ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_right_pause_overlay.add_child(tr_ctrl)
+
+	var top_pause := Button.new()
+	top_pause.text = "II"
+	top_pause.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	top_pause.offset_left = -48
+	top_pause.offset_top = 0
+	top_pause.offset_right = 0
+	top_pause.offset_bottom = 48
+	top_pause.custom_minimum_size = Vector2(48, 48)
+	top_pause.pressed.connect(toggle_pause)
+	var tp_sb := StyleBoxFlat.new()
+	tp_sb.bg_color = Color(0.05, 0.08, 0.16, 0.62)
+	tp_sb.border_color = Color(1.0, 1.0, 1.0, 0.24)
+	tp_sb.set_border_width_all(1)
+	tp_sb.set_corner_radius_all(12)
+	top_pause.add_theme_stylebox_override("normal", tp_sb)
+	top_pause.add_theme_stylebox_override("hover", tp_sb)
+	top_pause.add_theme_stylebox_override("pressed", tp_sb)
+	tr_ctrl.add_child(top_pause)
+
+	# 8. Optional Compact FPS Counter Badge (Bottom-Left Safe Area)
+	var fps_margin := MarginContainer.new()
+	fps_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	fps_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fps_margin.add_theme_constant_override("margin_left", 24)
+	fps_margin.add_theme_constant_override("margin_bottom", 18)
+	add_child(fps_margin)
+
+	var fps_ctrl := Control.new()
+	fps_ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fps_margin.add_child(fps_ctrl)
+
+	_fps_badge = _make_pill_panel(Color(0.05, 0.08, 0.16, 0.65), Color(0.45, 0.90, 0.85, 0.35))
+	_fps_badge.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_fps_badge.offset_top = -34
+	_fps_badge.offset_bottom = 0
+	_fps_badge.offset_right = 88
+	_fps_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fps_badge.visible = false
+	fps_ctrl.add_child(_fps_badge)
+
+	_fps_label = Label.new()
+	_fps_label.text = "60 FPS"
+	_fps_label.add_theme_font_size_override("font_size", 12)
+	_fps_label.add_theme_color_override("font_color", Color(0.75, 0.96, 0.92))
+	_fps_badge.add_child(_fps_label)
 
 
 func _add_telemetry_cell(parent: HBoxContainer, label_txt: String, initial: String) -> Label:

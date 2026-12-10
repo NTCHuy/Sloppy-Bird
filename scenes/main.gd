@@ -2,15 +2,19 @@ extends Node
 ## Root coordinator wiring the unified 3D PlanetStage, CinemaDirector, HUD,
 ## and Title / Chapter Select into a seamless single-scene flow.
 
+const SettingsModalScript = preload("res://ui/settings_modal.gd")
+
 @onready var stage: PlanetStage = $PlanetStage
 @onready var hud: GameHUD = $HUD
 @onready var title_screen: TitleScreen = $TitleScreen
+@onready var settings_modal: SettingsModalScript = $SettingsModal
 
 
 func _ready() -> void:
 	title_screen.play_story_requested.connect(_on_play_story)
 	title_screen.continue_story_requested.connect(_on_continue_story)
 	title_screen.chapter_launch_requested.connect(_on_chapter_launch)
+	title_screen.settings_requested.connect(settings_modal.open_modal)
 
 	stage.bird.telemetry_updated.connect(hud.update_telemetry)
 	stage.bird.hull_changed.connect(hud.update_hull)
@@ -29,6 +33,7 @@ func _ready() -> void:
 	hud.return_to_title_requested.connect(_return_to_title)
 	hud.open_chapters_requested.connect(_open_chapters_from_hud)
 	hud.launch_next_chapter_requested.connect(_on_launch_next_chapter)
+	hud.settings_requested.connect(settings_modal.open_modal)
 
 	_return_to_title()
 
@@ -61,7 +66,7 @@ func _launch_current_state() -> void:
 
 
 func _on_cutscene_started(_kind: String, caption: String, subtitle: String, skippable: bool) -> void:
-	hud.set_gameplay_pausable(false)
+	hud.set_gameplay_pausable(true)
 	hud.set_hud_visible(false)
 	hud.show_cinema_overlay(caption, subtitle, skippable)
 

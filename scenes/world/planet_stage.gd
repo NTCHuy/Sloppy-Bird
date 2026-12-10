@@ -102,8 +102,10 @@ func _ready() -> void:
 	boss.phase_changed.connect(_on_boss_phase_changed)
 	boss.ring_resonated.connect(_on_boss_ring_resonated)
 	boss.boss_calmed.connect(_on_boss_calmed)
+	SettingsManager.settings_changed.connect(_apply_graphics_settings)
 
 	start_title_backdrop()
+	_apply_graphics_settings()
 
 
 func start_title_backdrop() -> void:
@@ -245,6 +247,37 @@ func apply_planet_environment(planet_id: String) -> void:
 		var has_wind := not (current_planet.get("wind_shear_layers", []) as Array).is_empty()
 		for wr in _wind_ribbons:
 			wr.visible = has_wind
+
+	_apply_graphics_settings()
+
+
+func _apply_graphics_settings() -> void:
+	if world_env and world_env.environment:
+		SettingsManager.apply_to_environment(world_env.environment)
+	var mult := SettingsManager.particle_density
+	if _rain_particles:
+		_rain_particles.amount_ratio = mult
+	_apply_ribbon_density(_gust_ribbons, mult)
+	_apply_ribbon_density(_breeze_ribbons, mult)
+	_apply_ribbon_density(_fg_mist_wisps, mult)
+	if not _space_world.visible:
+		return
+	var has_wind := not (current_planet.get("wind_shear_layers", []) as Array).is_empty()
+	if has_wind:
+		_apply_ribbon_density(_wind_ribbons, mult)
+	if bird:
+		for child in bird.find_children("*", "GPUParticles3D", true, false):
+			if child is GPUParticles3D:
+				(child as GPUParticles3D).amount_ratio = mult
+
+
+func _apply_ribbon_density(ribbons: Array[MeshInstance3D], mult: float) -> void:
+	if ribbons.is_empty():
+		return
+	var keep := maxi(1, int(round(float(ribbons.size()) * mult)))
+	for i in range(ribbons.size()):
+		if is_instance_valid(ribbons[i]):
+			ribbons[i].visible = (i < keep)
 
 
 func _unhandled_input(event: InputEvent) -> void:
