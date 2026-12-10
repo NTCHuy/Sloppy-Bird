@@ -1,0 +1,298 @@
+extends Node
+## Procedural Sky-inspired audio synthesizer using Godot 4 AudioStreamGenerator.
+## Generates harmonic ambient chords, filtered atmospheric wind/plasma swells,
+## pentatonic resonance chimes, wing flaps, cold-gas RCS puffs, and hull cues.
+
+const MIX_RATE := 22050.0
+const BUFFER_LENGTH := 0.12
+
+var _ambient_player: AudioStreamPlayer
+var _ambient_playback: AudioStreamGeneratorPlayback
+var _sfx_player: AudioStreamPlayer
+var _sfx_playback: AudioStreamGeneratorPlayback
+
+# Ambient synthesis state
+var _chord_freqs: PackedFloat32Array = PackedFloat32Array([220.0, 277.18, 329.63, 440.0])
+var _target_chord: PackedFloat32Array = PackedFloat32Array([220.0, 277.18, 329.63, 440.0])
+var _chord_phases: PackedFloat32Array = PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+var _ambient_gain: float = 0.18
+var _target_ambient_gain: float = 0.18
+
+# Wind & Re-entry plasma noise synthesis state
+var _wind_intensity: float = 0.0
+var _target_wind: float = 0.0
+var _plasma_intensity: float = 0.0
+var _target_plasma: float = 0.0
+var _lp_state: float = 0.0
+var _lp_state2: float = 0.0
+var _lfo_phase: float = 0.0
+var _rng := RandomNumberGenerator.new()
+
+# Polyphonic procedural SFX voice queue
+# Each voice: {type, freq, freq_end, age, dur, vol, phase}
+var _voices: Array[Dictionary] = []
+
+# Pentatonic ratios for Sky-like musical chimes
+const PENTATONIC := [1.0, 1.125, 1.25, 1.5, 1.667, 2.0, 2.25]
+var _chime_step: int = 0
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_rng.randomize()
+
+	_ambient_player = AudioStreamPlayer.new()
+	var amb_gen := AudioStreamGenerator.new()
+	amb_gen.mix_rate = MIX_RATE
+	amb_gen.buffer_length = BUFFER_LENGTH
+	_ambient_player.stream = amb_gen
+	_ambient_player.volume_db = -4.0
+	add_child(_ambient_player)
+	_ambient_player.play()
+	_ambient_playback = _ambient_player.get_stream_playback() as AudioStreamGeneratorPlayback
+
+	_sfx_player = AudioStreamPlayer.new()
+	var sfx_gen := AudioStreamGenerator.new()
+	sfx_gen.mix_rate = MIX_RATE
+	sfx_gen.buffer_length = BUFFER_LENGTH
+	_sfx_player.stream = sfx_gen
+	_sfx_player.volume_db = -2.0
+	add_child(_sfx_player)
+	_sfx_player.play()
+	_sfx_playback = _sfx_player.get_stream_playback() as AudioStreamGeneratorPlayback
+
+
+func _process(delta: float) -> void:
+	_wind_intensity = move_toward(_wind_intensity, _target_wind, delta * 1.8)
+	_plasma_intensity = move_toward(_plasma_intensity, _target_plasma, delta * 2.2)
+	_ambient_gain = move_toward(_ambient_gain, _target_ambient_gain, delta * 0.6)
+	for i in range(mini(_chord_freqs.size(), _target_chord.size())):
+		_chord_freqs[i] = lerpf(_chord_freqs[i], _target_chord[i], clampf(delta * 1.5, 0.0, 1.0))
+
+	_fill_ambient_buffer()
+	_fill_sfx_buffer()
+
+
+func set_planet_soundscape(planet_id: String) -> void:
+	match planet_id:
+		"moon":
+			# Airless hush with distant glassy high harmonic
+			_target_chord = PackedFloat32Array([196.0, 293.66, 392.0, 587.33])
+			_target_ambient_gain = 0.08
+			_target_wind = 0.0
+		"earth":
+			# Warm sunlit major-9th Sky chord
+			_target_chord = PackedFloat32Array([261.63, 329.63, 392.0, 587.33])
+			_target_ambient_gain = 0.22
+			_target_wind = 0.16
+		"mars":
+			# Open fifth desert resonance
+			_target_chord = PackedFloat32Array([220.0, 293.66, 329.63, 440.0])
+			_target_ambient_gain = 0.19
+			_target_wind = 0.28
+		"venus":
+			# Dense shimmering golden Lydian cloud pad
+			_target_chord = PackedFloat32Array([174.61, 220.0, 261.63, 369.99])
+			_target_ambient_gain = 0.22
+			_target_wind = 0.42
+		"jupiter":
+			# Deep majestic brass-like sub-fifth drone
+			_target_chord = PackedFloat32Array([110.0, 164.81, 220.0, 329.63])
+			_target_ambient_gain = 0.25
+			_target_wind = 0.58
+		"saturn":
+			# Crystalline bell-like ring chord
+			_target_chord = PackedFloat32Array([246.94, 329.63, 369.99, 493.88])
+			_target_ambient_gain = 0.20
+			_target_wind = 0.34
+		"uranus":
+			# Tilted crystalline suspended cyan fourths
+			_target_chord = PackedFloat32Array([207.65, 277.18, 311.13, 466.16])
+			_target_ambient_gain = 0.20
+			_target_wind = 0.48
+		"neptune":
+			# Deep sapphire minor-9th storm abyss
+			_target_chord = PackedFloat32Array([130.81, 196.0, 233.08, 311.13])
+			_target_ambient_gain = 0.24
+			_target_wind = 0.68
+		_:
+			_target_chord = PackedFloat32Array([220.0, 277.18, 329.63, 440.0])
+			_target_ambient_gain = 0.16
+			_target_wind = 0.1
+
+
+func set_reentry_intensity(amount: float) -> void:
+	_target_plasma = clampf(amount, 0.0, 1.0)
+
+
+func set_wind_override(amount: float) -> void:
+	_target_wind = clampf(amount, 0.0, 1.0)
+
+
+func play_flap(pitch_scale: float = 1.0) -> void:
+	_add_voice({
+		"type": "whoosh",
+		"freq": 220.0 * pitch_scale,
+		"freq_end": 420.0 * pitch_scale,
+		"age": 0.0,
+		"dur": 0.14,
+		"vol": 0.24,
+		"phase": 0.0,
+	})
+
+
+func play_rcs_puff() -> void:
+	_add_voice({
+		"type": "noise",
+		"freq": 0.35,
+		"freq_end": 0.12,
+		"age": 0.0,
+		"dur": 0.11,
+		"vol": 0.26,
+		"phase": 0.0,
+	})
+
+
+func play_chime(scale_index: int = -1, root_hz: float = 392.0) -> void:
+	var idx := scale_index if scale_index >= 0 else _chime_step
+	_chime_step = (_chime_step + 1) % PENTATONIC.size()
+	var f: float = root_hz * PENTATONIC[idx % PENTATONIC.size()]
+	_add_voice({
+		"type": "bell",
+		"freq": f,
+		"freq_end": f * 1.002,
+		"age": 0.0,
+		"dur": 0.72,
+		"vol": 0.28,
+		"phase": 0.0,
+	})
+	_add_voice({
+		"type": "bell",
+		"freq": f * 2.0,
+		"freq_end": f * 2.0,
+		"age": 0.0,
+		"dur": 0.45,
+		"vol": 0.12,
+		"phase": 0.0,
+	})
+
+
+func play_powerup() -> void:
+	play_chime(0, 440.0)
+	play_chime(2, 440.0)
+	play_chime(4, 440.0)
+
+
+func play_hull_hit() -> void:
+	_add_voice({
+		"type": "impact",
+		"freq": 150.0,
+		"freq_end": 48.0,
+		"age": 0.0,
+		"dur": 0.28,
+		"vol": 0.42,
+		"phase": 0.0,
+	})
+
+
+func play_boss_resonance(phase_num: int) -> void:
+	var base := 293.66 + float(phase_num) * 55.0
+	play_chime(0, base)
+	play_chime(3, base)
+	play_chime(5, base)
+
+
+func play_orbital_ignition() -> void:
+	_add_voice({
+		"type": "whoosh",
+		"freq": 110.0,
+		"freq_end": 540.0,
+		"age": 0.0,
+		"dur": 0.9,
+		"vol": 0.34,
+		"phase": 0.0,
+	})
+	play_chime(5, 329.63)
+
+
+func _add_voice(v: Dictionary) -> void:
+	if _voices.size() >= 14:
+		_voices.pop_front()
+	_voices.append(v)
+
+
+func _fill_ambient_buffer() -> void:
+	if _ambient_playback == null:
+		return
+	var frames := _ambient_playback.get_frames_available()
+	if frames <= 0:
+		return
+	var inv_rate := 1.0 / MIX_RATE
+	for _i in range(frames):
+		_lfo_phase += inv_rate * 0.22 * TAU
+		var swell := 0.85 + 0.15 * sin(_lfo_phase)
+		var pad := 0.0
+		for c in range(_chord_freqs.size()):
+			_chord_phases[c] = fmod(_chord_phases[c] + _chord_freqs[c] * inv_rate * TAU, TAU)
+			pad += sin(_chord_phases[c]) * (0.28 if c < 2 else 0.18)
+		pad *= _ambient_gain * swell
+
+		# Filtered wind + hypersonic plasma roar
+		var white := _rng.randf_range(-1.0, 1.0)
+		var cutoff := clampf(0.03 + _wind_intensity * 0.12 + _plasma_intensity * 0.36, 0.02, 0.65)
+		_lp_state += cutoff * (white - _lp_state)
+		_lp_state2 += (cutoff * 0.65) * (_lp_state - _lp_state2)
+		var wind_sig := _lp_state2 * (_wind_intensity * 0.18 + _plasma_intensity * 0.42)
+		# Sub-rumble during plasma entry
+		var rumble := sin(_lfo_phase * 180.0) * _plasma_intensity * 0.18
+
+		var out := clampf(pad + wind_sig + rumble, -0.92, 0.92)
+		_ambient_playback.push_frame(Vector2(out, out))
+
+
+func _fill_sfx_buffer() -> void:
+	if _sfx_playback == null:
+		return
+	var frames := _sfx_playback.get_frames_available()
+	if frames <= 0:
+		return
+	var inv_rate := 1.0 / MIX_RATE
+	for _i in range(frames):
+		var mix := 0.0
+		var idx := _voices.size() - 1
+		while idx >= 0:
+			var v: Dictionary = _voices[idx]
+			var age: float = v["age"]
+			var dur: float = v["dur"]
+			if age >= dur:
+				_voices.remove_at(idx)
+				idx -= 1
+				continue
+			var t := age / dur
+			var env := 1.0
+			var sig := 0.0
+			var vtype: String = v["type"]
+			if vtype == "bell":
+				env = sin(minf(t * 25.0, 1.0) * PI * 0.5) * pow(1.0 - t, 2.2)
+				var f := lerpf(v["freq"], v["freq_end"], t)
+				v["phase"] = fmod(v["phase"] + f * inv_rate * TAU, TAU)
+				sig = sin(v["phase"]) * 0.8 + sin(v["phase"] * 2.756) * 0.2
+			elif vtype == "whoosh":
+				env = sin(t * PI)
+				var f2 := lerpf(v["freq"], v["freq_end"], t)
+				v["phase"] = fmod(v["phase"] + f2 * inv_rate * TAU, TAU)
+				sig = sin(v["phase"]) * 0.55 + _rng.randf_range(-0.35, 0.35) * (1.0 - t * 0.5)
+			elif vtype == "noise":
+				env = pow(1.0 - t, 1.4)
+				sig = _rng.randf_range(-1.0, 1.0)
+			elif vtype == "impact":
+				env = pow(1.0 - t, 1.8)
+				var f3 := lerpf(v["freq"], v["freq_end"], t)
+				v["phase"] = fmod(v["phase"] + f3 * inv_rate * TAU, TAU)
+				sig = tanh(sin(v["phase"]) * 2.2) * 0.75 + _rng.randf_range(-0.4, 0.4) * (1.0 - t)
+
+			mix += sig * env * float(v["vol"])
+			v["age"] = age + inv_rate
+			idx -= 1
+		var clamped := clampf(mix, -0.95, 0.95)
+		_sfx_playback.push_frame(Vector2(clamped, clamped))

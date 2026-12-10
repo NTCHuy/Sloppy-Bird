@@ -1,0 +1,653 @@
+class_name GameHUD
+extends CanvasLayer
+## Minimalist Translucent Living Physics HUD, Cinema Caption Overlay, Pause/Logbook Drawer,
+## Boss Checkpoint Retry, and Post-Act-III Coming Soon Roadmap.
+
+signal retry_requested(from_boss_checkpoint: bool)
+signal return_to_title_requested
+signal open_chapters_requested
+
+const PlanetsData = preload("res://data/planets.gd")
+const StoryActsData = preload("res://data/story_acts.gd")
+const ComingSoonArtScript = preload("res://ui/coming_soon_art.gd")
+
+var _hud_root: MarginContainer
+var _planet_label: Label
+var _score_label: Label
+var _hull_container: HBoxContainer
+var _progress_bar: ProgressBar
+var _boss_label: Label
+
+# Top-right compact numeric physics badges
+var _gravity_val: Label
+var _weight_val: Label
+var _pressure_val: Label
+var _heat_bar: ProgressBar
+
+# Active power-up & Moon touch hint pills
+var _powerup_bar: HBoxContainer
+var _moon_hints: Control
+var _moon_hint_timer: float = 0.0
+
+# Cinema overlay
+var _cinema_overlay: Control
+var _cinema_subtitle: Label
+var _cinema_caption: Label
+var _skip_box: Control
+var _skip_bar: ProgressBar
+
+# Modal overlays
+var _pause_overlay: Control
+var _pause_logbook_list: VBoxContainer
+var _ghost_toggle: CheckButton
+var _mute_toggle: CheckButton
+var _defeat_overlay: Control
+var _defeat_boss_btn: Button
+var _act_complete_overlay: Control
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_build_ui()
+	set_hud_visible(false)
+	hide_cinema_overlay()
+	_pause_overlay.visible = false
+	_defeat_overlay.visible = false
+	_act_complete_overlay.visible = false
+
+
+func _process(delta: float) -> void:
+	if _moon_hints and _moon_hints.visible and _moon_hint_timer > 0.0:
+		_moon_hint_timer -= delta
+		if _moon_hint_timer <= 1.2:
+			_moon_hints.modulate.a = clampf(_moon_hint_timer / 1.2, 0.0, 1.0)
+		if _moon_hint_timer <= 0.0:
+			_moon_hints.visible = false
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("pause") and _hud_root.visible and not _defeat_overlay.visible and not _act_complete_overlay.visible:
+		toggle_pause()
+
+
+func set_hud_visible(vis: bool) -> void:
+	_hud_root.visible = vis
+	if not vis:
+		_moon_hints.visible = false
+
+
+func show_moon_hints_if_needed(is_airless: bool) -> void:
+	if is_airless:
+		_moon_hints.visible = true
+		_moon_hints.modulate.a = 0.9
+		_moon_hint_timer = 5.0
+	else:
+		_moon_hints.visible = false
+
+
+func update_telemetry(t: Dictionary) -> void:
+	_planet_label.text = str(t.get("planet_name", "Moon")).to_upper()
+	var g := float(t.get("gravity", 1.62))
+	var w := float(t.get("weight_kg", 1.6))
+	var p := float(t.get("pressure_atm", 0.0))
+	var h := float(t.get("heat", 0.0))
+
+	_gravity_val.text = "%.2f m/s²" % g
+	_weight_val.text = "%.1f kg" % w
+	_pressure_val.text = "0 atm" if p < 0.0005 else ("%.3f atm" % p if p < 0.1 else "%.1f atm" % p)
+	_heat_bar.value = clampf(h * 100.0, 0.0, 100.0)
+
+
+func update_hull(current: int, max_h: int) -> void:
+	for child in _hull_container.get_children():
+		child.queue_free()
+	for i in range(max_h):
+		var pip := Panel.new()
+		pip.custom_minimum_size = Vector2(18, 10)
+		var sb := StyleBoxFlat.new()
+		sb.corner_radius_top_left = 5
+		sb.corner_radius_top_right = 5
+		sb.corner_radius_bottom_left = 5
+		sb.corner_radius_bottom_right = 5
+		sb.bg_color = Color(1.0, 0.88, 0.52, 0.96) if i < current else Color(1.0, 1.0, 1.0, 0.18)
+		pip.add_theme_stylebox_override("panel", sb)
+		_hull_container.add_child(pip)
+
+
+func update_score(val: int) -> void:
+	_score_label.text = "%d" % val
+
+
+func update_stage_progress(progress: float, in_boss: bool, boss_name: String, boss_phase: int, boss_progress: float) -> void:
+	if in_boss:
+		_boss_label.visible = true
+		_boss_label.text = "%s · P%d" % [boss_name.to_upper(), boss_phase]
+		_progress_bar.value = clampf(boss_progress * 100.0, 0.0, 100.0)
+	else:
+		_boss_label.visible = false
+		_progress_bar.value = clampf(progress * 100.0, 0.0, 100.0)
+
+
+func update_powerups(timers: Dictionary) -> void:
+	for child in _powerup_bar.get_children():
+		child.queue_free()
+	var specs := [
+		["aerogel_shield", "SHIELD", Color(0.42, 0.92, 1.0)],
+		["gyro_stabilizer", "GYRO", Color(1.0, 0.86, 0.34)],
+		["ion_boost", "ION", Color(0.84, 0.56, 1.0)],
+	]
+	for spec in specs:
+		var rem: float = float(timers.get(spec[0], 0.0))
+		if rem > 0.05:
+			var pill := _make_pill_panel(Color(0.06, 0.10, 0.18, 0.72), spec[2])
+			var lbl := Label.new()
+			lbl.text = "%s %.0fs" % [spec[1], ceilf(rem)]
+			lbl.add_theme_font_size_override("font_size", 13)
+			lbl.add_theme_color_override("font_color", spec[2])
+			pill.add_child(lbl)
+			_powerup_bar.add_child(pill)
+
+
+func show_cinema_overlay(caption: String, subtitle: String, skippable: bool) -> void:
+	_cinema_overlay.visible = true
+	_cinema_subtitle.text = subtitle
+	_cinema_caption.text = caption
+	_skip_box.visible = skippable
+	_skip_bar.value = 0.0
+
+
+func update_skip_progress(p: float) -> void:
+	_skip_bar.value = clampf(p * 100.0, 0.0, 100.0)
+
+
+func hide_cinema_overlay() -> void:
+	_cinema_overlay.visible = false
+
+
+func show_defeat(at_boss_checkpoint: bool) -> void:
+	_defeat_overlay.visible = true
+	_defeat_boss_btn.visible = at_boss_checkpoint
+
+
+func hide_defeat() -> void:
+	_defeat_overlay.visible = false
+
+
+func show_act_three_complete() -> void:
+	_act_complete_overlay.visible = true
+
+
+func hide_act_three_complete() -> void:
+	_act_complete_overlay.visible = false
+
+
+func toggle_pause() -> void:
+	var paused := not get_tree().paused
+	get_tree().paused = paused
+	_pause_overlay.visible = paused
+	if paused:
+		_ghost_toggle.button_pressed = GameState.ghost_arc_enabled
+		_mute_toggle.button_pressed = GameState.audio_muted
+		_populate_logbook_drawer()
+
+
+func _populate_logbook_drawer() -> void:
+	for c in _pause_logbook_list.get_children():
+		c.queue_free()
+	for pid in PlanetsData.PLAYABLE_ORDER:
+		var p := PlanetsData.get_planet(pid)
+		var unlocked := GameState.unlocked_logbook.has(pid)
+		var card := _make_pill_panel(Color(0.08, 0.11, 0.20, 0.85), Color(1.0, 1.0, 1.0, 0.15))
+		var vb := VBoxContainer.new()
+		vb.add_theme_constant_override("separation", 2)
+		card.add_child(vb)
+
+		var title := Label.new()
+		title.add_theme_font_size_override("font_size", 14)
+		if unlocked:
+			var lb: Dictionary = p.get("logbook", {})
+			title.text = "%s — %s" % [str(p["name"]), str(lb.get("headline", ""))]
+			title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.62))
+			vb.add_child(title)
+			var fact := Label.new()
+			fact.text = "%s %s" % [str(lb.get("weight_note", "")), str(lb.get("physics_fact", ""))]
+			fact.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			fact.add_theme_font_size_override("font_size", 12)
+			fact.add_theme_color_override("font_color", Color(0.84, 0.88, 0.95))
+			vb.add_child(fact)
+		else:
+			title.text = "%s — Locked" % str(p["name"])
+			title.add_theme_color_override("font_color", Color(0.55, 0.60, 0.70))
+			vb.add_child(title)
+		_pause_logbook_list.add_child(card)
+
+
+func _build_ui() -> void:
+	# 1. Active Gameplay Minimalist Translucent Telemetry Strip (mobile safe-area margins)
+	_hud_root = MarginContainer.new()
+	_hud_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_root.add_theme_constant_override("margin_left", 24)
+	_hud_root.add_theme_constant_override("margin_right", 24)
+	_hud_root.add_theme_constant_override("margin_top", 18)
+	_hud_root.add_theme_constant_override("margin_bottom", 18)
+	add_child(_hud_root)
+
+	var main_vb := VBoxContainer.new()
+	main_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_root.add_child(main_vb)
+
+	var top_row := HBoxContainer.new()
+	top_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_row.add_theme_constant_override("separation", 12)
+	main_vb.add_child(top_row)
+
+	# Top-Left Pill: Pause, Planet, Hull Pips, Progress, Score
+	var left_pill := _make_pill_panel(Color(0.05, 0.08, 0.16, 0.66), Color(1.0, 1.0, 1.0, 0.18))
+	top_row.add_child(left_pill)
+	var left_hb := HBoxContainer.new()
+	left_hb.add_theme_constant_override("separation", 12)
+	left_pill.add_child(left_hb)
+
+	var pause_btn := Button.new()
+	pause_btn.text = "II"
+	pause_btn.custom_minimum_size = Vector2(40, 36)
+	pause_btn.pressed.connect(toggle_pause)
+	left_hb.add_child(pause_btn)
+
+	var info_vb := VBoxContainer.new()
+	info_vb.add_theme_constant_override("separation", 4)
+	left_hb.add_child(info_vb)
+
+	var name_row := HBoxContainer.new()
+	name_row.add_theme_constant_override("separation", 10)
+	info_vb.add_child(name_row)
+
+	_planet_label = Label.new()
+	_planet_label.text = "MOON"
+	_planet_label.add_theme_font_size_override("font_size", 15)
+	_planet_label.add_theme_color_override("font_color", Color(1.0, 0.94, 0.80))
+	name_row.add_child(_planet_label)
+
+	_hull_container = HBoxContainer.new()
+	_hull_container.add_theme_constant_override("separation", 5)
+	_hull_container.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	name_row.add_child(_hull_container)
+
+	_score_label = Label.new()
+	_score_label.text = "0"
+	_score_label.add_theme_font_size_override("font_size", 14)
+	_score_label.add_theme_color_override("font_color", Color(0.80, 0.88, 1.0))
+	name_row.add_child(_score_label)
+
+	_boss_label = Label.new()
+	_boss_label.visible = false
+	_boss_label.add_theme_font_size_override("font_size", 11)
+	_boss_label.add_theme_color_override("font_color", Color(1.0, 0.78, 0.42))
+	info_vb.add_child(_boss_label)
+
+	_progress_bar = ProgressBar.new()
+	_progress_bar.custom_minimum_size = Vector2(180, 6)
+	_progress_bar.show_percentage = false
+	info_vb.add_child(_progress_bar)
+
+	# Spacer
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_row.add_child(spacer)
+
+	# Top-Right Compact Translucent Physics Strip (g, Your Weight, atm, Heat/Drag)
+	var right_pill := _make_pill_panel(Color(0.05, 0.08, 0.16, 0.66), Color(1.0, 1.0, 1.0, 0.18))
+	right_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_row.add_child(right_pill)
+	var tel_hb := HBoxContainer.new()
+	tel_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tel_hb.add_theme_constant_override("separation", 14)
+	right_pill.add_child(tel_hb)
+
+	_gravity_val = _add_telemetry_cell(tel_hb, "GRAVITY", "1.62 m/s²")
+	_weight_val = _add_telemetry_cell(tel_hb, "WEIGHT (10kg)", "1.6 kg")
+	_pressure_val = _add_telemetry_cell(tel_hb, "PRESSURE", "0 atm")
+
+	var heat_vb := VBoxContainer.new()
+	heat_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	heat_vb.add_theme_constant_override("separation", 4)
+	tel_hb.add_child(heat_vb)
+	var heat_lbl := Label.new()
+	heat_lbl.text = "HEAT / DRAG"
+	heat_lbl.add_theme_font_size_override("font_size", 10)
+	heat_lbl.add_theme_color_override("font_color", Color(0.72, 0.78, 0.88))
+	heat_vb.add_child(heat_lbl)
+	_heat_bar = ProgressBar.new()
+	_heat_bar.custom_minimum_size = Vector2(74, 10)
+	_heat_bar.show_percentage = false
+	heat_vb.add_child(_heat_bar)
+
+	# Power-up strip right below top bar
+	_powerup_bar = HBoxContainer.new()
+	_powerup_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_powerup_bar.add_theme_constant_override("separation", 8)
+	main_vb.add_child(_powerup_bar)
+
+	# Bottom Moon RCS Minimal Zone Labels (auto-fade after 5s)
+	var bottom_spacer := Control.new()
+	bottom_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	bottom_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	main_vb.add_child(bottom_spacer)
+
+	_moon_hints = HBoxContainer.new()
+	_moon_hints.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_moon_hints.visible = false
+	main_vb.add_child(_moon_hints)
+
+	var left_hint := _make_pill_panel(Color(0.05, 0.08, 0.16, 0.55), Color(0.75, 0.88, 1.0, 0.3))
+	left_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var lh_lbl := Label.new()
+	lh_lbl.text = "RCS BRAKE"
+	lh_lbl.add_theme_font_size_override("font_size", 12)
+	left_hint.add_child(lh_lbl)
+	_moon_hints.add_child(left_hint)
+
+	var mid_sp := Control.new()
+	mid_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mid_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_moon_hints.add_child(mid_sp)
+
+	var right_hint := _make_pill_panel(Color(0.05, 0.08, 0.16, 0.55), Color(1.0, 0.88, 0.55, 0.35))
+	right_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var rh_lbl := Label.new()
+	rh_lbl.text = "RCS THRUST"
+	rh_lbl.add_theme_font_size_override("font_size", 12)
+	right_hint.add_child(rh_lbl)
+	_moon_hints.add_child(right_hint)
+
+	# 2. Cinema Poetic Caption & Hold-to-Skip Overlay
+	_cinema_overlay = MarginContainer.new()
+	_cinema_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_cinema_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cinema_overlay.add_theme_constant_override("margin_left", 42)
+	_cinema_overlay.add_theme_constant_override("margin_right", 42)
+	_cinema_overlay.add_theme_constant_override("margin_top", 26)
+	_cinema_overlay.add_theme_constant_override("margin_bottom", 34)
+	add_child(_cinema_overlay)
+
+	var cin_vb := VBoxContainer.new()
+	cin_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cinema_overlay.add_child(cin_vb)
+
+	# Top-right Hold-to-Skip
+	var skip_row := HBoxContainer.new()
+	skip_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cin_vb.add_child(skip_row)
+	var skip_sp := Control.new()
+	skip_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	skip_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	skip_row.add_child(skip_sp)
+
+	_skip_box = _make_pill_panel(Color(0.04, 0.06, 0.12, 0.65), Color(1.0, 1.0, 1.0, 0.25))
+	_skip_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	skip_row.add_child(_skip_box)
+	var sb_vb := VBoxContainer.new()
+	sb_vb.add_theme_constant_override("separation", 4)
+	_skip_box.add_child(sb_vb)
+	var sk_lbl := Label.new()
+	sk_lbl.text = "HOLD TO SKIP"
+	sk_lbl.add_theme_font_size_override("font_size", 11)
+	sk_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sb_vb.add_child(sk_lbl)
+	_skip_bar = ProgressBar.new()
+	_skip_bar.custom_minimum_size = Vector2(96, 5)
+	_skip_bar.show_percentage = false
+	sb_vb.add_child(_skip_bar)
+
+	var cin_sp := Control.new()
+	cin_sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cin_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cin_vb.add_child(cin_sp)
+
+	var cap_pill := _make_pill_panel(Color(0.04, 0.06, 0.14, 0.68), Color(1.0, 0.90, 0.68, 0.24))
+	cap_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cap_pill.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	cin_vb.add_child(cap_pill)
+	var cap_vb := VBoxContainer.new()
+	cap_vb.add_theme_constant_override("separation", 4)
+	cap_pill.add_child(cap_vb)
+
+	_cinema_subtitle = Label.new()
+	_cinema_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_cinema_subtitle.add_theme_font_size_override("font_size", 12)
+	_cinema_subtitle.add_theme_color_override("font_color", Color(1.0, 0.86, 0.56))
+	cap_vb.add_child(_cinema_subtitle)
+
+	_cinema_caption = Label.new()
+	_cinema_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_cinema_caption.add_theme_font_size_override("font_size", 18)
+	_cinema_caption.add_theme_color_override("font_color", Color(0.98, 0.97, 0.94))
+	cap_vb.add_child(_cinema_caption)
+
+	# 3. Pause & Field Logbook Drawer
+	_pause_overlay = _build_modal_backdrop()
+	add_child(_pause_overlay)
+	var pause_card := _make_pill_panel(Color(0.06, 0.09, 0.18, 0.95), Color(1.0, 0.90, 0.68, 0.30))
+	pause_card.custom_minimum_size = Vector2(560, 460)
+	(_pause_overlay.get_meta("center") as CenterContainer).add_child(pause_card)
+
+	var pvb := VBoxContainer.new()
+	pvb.add_theme_constant_override("separation", 12)
+	pause_card.add_child(pvb)
+
+	var ptitle := Label.new()
+	ptitle.text = "PAUSED"
+	ptitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ptitle.add_theme_font_size_override("font_size", 22)
+	ptitle.add_theme_color_override("font_color", Color(1.0, 0.92, 0.72))
+	pvb.add_child(ptitle)
+
+	var toggles_row := HBoxContainer.new()
+	toggles_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	toggles_row.add_theme_constant_override("separation", 20)
+	pvb.add_child(toggles_row)
+
+	_ghost_toggle = CheckButton.new()
+	_ghost_toggle.text = "Ghost Arc"
+	_ghost_toggle.toggled.connect(func(on: bool): GameState.set_ghost_arc(on))
+	toggles_row.add_child(_ghost_toggle)
+
+	_mute_toggle = CheckButton.new()
+	_mute_toggle.text = "Mute Audio"
+	_mute_toggle.toggled.connect(func(on: bool): GameState.set_audio_muted(on))
+	toggles_row.add_child(_mute_toggle)
+
+	var lb_hdr := Label.new()
+	lb_hdr.text = "FIELD LOGBOOK"
+	lb_hdr.add_theme_font_size_override("font_size", 13)
+	lb_hdr.add_theme_color_override("font_color", Color(0.75, 0.85, 1.0))
+	pvb.add_child(lb_hdr)
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	pvb.add_child(scroll)
+	_pause_logbook_list = VBoxContainer.new()
+	_pause_logbook_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pause_logbook_list.add_theme_constant_override("separation", 6)
+	scroll.add_child(_pause_logbook_list)
+
+	var pbtns := HBoxContainer.new()
+	pbtns.alignment = BoxContainer.ALIGNMENT_CENTER
+	pbtns.add_theme_constant_override("separation", 12)
+	pvb.add_child(pbtns)
+
+	var resume_btn := _make_action_button("Resume")
+	resume_btn.pressed.connect(toggle_pause)
+	pbtns.add_child(resume_btn)
+
+	var restart_btn := _make_action_button("Restart")
+	restart_btn.pressed.connect(func():
+		toggle_pause()
+		retry_requested.emit(false)
+	)
+	pbtns.add_child(restart_btn)
+
+	var title_btn := _make_action_button("Title")
+	title_btn.pressed.connect(func():
+		toggle_pause()
+		return_to_title_requested.emit()
+	)
+	pbtns.add_child(title_btn)
+
+	# 4. Defeat / Boss Checkpoint Modal
+	_defeat_overlay = _build_modal_backdrop()
+	add_child(_defeat_overlay)
+	var dcard := _make_pill_panel(Color(0.08, 0.08, 0.16, 0.94), Color(1.0, 0.62, 0.42, 0.4))
+	dcard.custom_minimum_size = Vector2(380, 200)
+	(_defeat_overlay.get_meta("center") as CenterContainer).add_child(dcard)
+	var dvb := VBoxContainer.new()
+	dvb.alignment = BoxContainer.ALIGNMENT_CENTER
+	dvb.add_theme_constant_override("separation", 14)
+	dcard.add_child(dvb)
+
+	var dlbl := Label.new()
+	dlbl.text = "HULL DEPLETED"
+	dlbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	dlbl.add_theme_font_size_override("font_size", 22)
+	dlbl.add_theme_color_override("font_color", Color(1.0, 0.84, 0.62))
+	dvb.add_child(dlbl)
+
+	_defeat_boss_btn = _make_action_button("Retry Boss")
+	_defeat_boss_btn.pressed.connect(func():
+		hide_defeat()
+		retry_requested.emit(true)
+	)
+	dvb.add_child(_defeat_boss_btn)
+
+	var retry_stage_btn := _make_action_button("Retry Chapter")
+	retry_stage_btn.pressed.connect(func():
+		hide_defeat()
+		retry_requested.emit(false)
+	)
+	dvb.add_child(retry_stage_btn)
+
+	var back_title_btn := _make_action_button("Chapters")
+	back_title_btn.pressed.connect(func():
+		hide_defeat()
+		open_chapters_requested.emit()
+	)
+	dvb.add_child(back_title_btn)
+
+	# 5. Act III Finale -> Locked Act IV & Final Act Coming Soon Roadmap
+	_act_complete_overlay = _build_modal_backdrop()
+	add_child(_act_complete_overlay)
+	var acard := _make_pill_panel(Color(0.05, 0.07, 0.16, 0.96), Color(0.58, 0.84, 1.0, 0.4))
+	acard.custom_minimum_size = Vector2(680, 440)
+	(_act_complete_overlay.get_meta("center") as CenterContainer).add_child(acard)
+	var avb := VBoxContainer.new()
+	avb.add_theme_constant_override("separation", 14)
+	acard.add_child(avb)
+
+	var atitle := Label.new()
+	atitle.text = "ACT III COMPLETE — SOLAR SYSTEM CROSSED"
+	atitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	atitle.add_theme_font_size_override("font_size", 20)
+	atitle.add_theme_color_override("font_color", Color(1.0, 0.92, 0.68))
+	avb.add_child(atitle)
+
+	for act in StoryActsData.get_coming_soon_acts():
+		var row_card := _make_pill_panel(Color(0.08, 0.10, 0.22, 0.92), act.get("accent_color", Color.CYAN))
+		avb.add_child(row_card)
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 14)
+		row_card.add_child(hb)
+
+		var art := ComingSoonArtScript.new()
+		art.icon_type = str(act.get("icon_type", "kuiper_silhouette"))
+		hb.add_child(art)
+
+		var tvb := VBoxContainer.new()
+		tvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tvb.add_theme_constant_override("separation", 4)
+		hb.add_child(tvb)
+
+		var hdr := HBoxContainer.new()
+		hdr.add_theme_constant_override("separation", 10)
+		tvb.add_child(hdr)
+
+		var tlbl := Label.new()
+		tlbl.text = "%s — %s" % [str(act["roman"]), str(act["title"])]
+		tlbl.add_theme_font_size_override("font_size", 15)
+		hdr.add_child(tlbl)
+
+		var badge := Label.new()
+		badge.text = "COMING SOON"
+		badge.add_theme_font_size_override("font_size", 11)
+		badge.add_theme_color_override("font_color", act.get("accent_color", Color.CYAN))
+		hdr.add_child(badge)
+
+		var log_lbl := Label.new()
+		log_lbl.text = str(act.get("teaser_log", ""))
+		log_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		log_lbl.add_theme_font_size_override("font_size", 12)
+		log_lbl.add_theme_color_override("font_color", Color(0.82, 0.86, 0.96))
+		tvb.add_child(log_lbl)
+
+	var done_btn := _make_action_button("Return to Title")
+	done_btn.pressed.connect(func():
+		hide_act_three_complete()
+		return_to_title_requested.emit()
+	)
+	avb.add_child(done_btn)
+
+
+func _add_telemetry_cell(parent: HBoxContainer, label_txt: String, initial: String) -> Label:
+	var vb := VBoxContainer.new()
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_theme_constant_override("separation", 1)
+	parent.add_child(vb)
+	var top := Label.new()
+	top.text = label_txt
+	top.add_theme_font_size_override("font_size", 10)
+	top.add_theme_color_override("font_color", Color(0.72, 0.78, 0.88))
+	vb.add_child(top)
+	var val := Label.new()
+	val.text = initial
+	val.add_theme_font_size_override("font_size", 14)
+	val.add_theme_color_override("font_color", Color(0.98, 0.97, 0.92))
+	vb.add_child(val)
+	return val
+
+
+func _make_pill_panel(bg: Color, border: Color) -> PanelContainer:
+	var p := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(12)
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 8
+	p.add_theme_stylebox_override("panel", sb)
+	return p
+
+
+func _make_action_button(txt: String) -> Button:
+	var b := Button.new()
+	b.text = txt
+	b.custom_minimum_size = Vector2(130, 44)
+	return b
+
+
+func _build_modal_backdrop() -> Control:
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.02, 0.03, 0.08, 0.62)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.add_child(dim)
+	var cc := CenterContainer.new()
+	cc.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(cc)
+	root.set_meta("center", cc)
+	return root

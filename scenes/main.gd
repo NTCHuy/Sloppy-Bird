@@ -1,0 +1,104 @@
+extends Node
+## Root coordinator wiring the unified 3D PlanetStage, CinemaDirector, minimalist HUD,
+## and Title / Chapter & Cinema Select into a seamless single-scene flow.
+
+@onready var stage: PlanetStage = $PlanetStage
+@onready var hud: GameHUD = $HUD
+@onready var title_screen: TitleScreen = $TitleScreen
+
+
+func _ready() -> void:
+	# Wire Title Screen signals
+	title_screen.play_story_requested.connect(_on_play_story)
+	title_screen.continue_story_requested.connect(_on_continue_story)
+	title_screen.chapter_launch_requested.connect(_on_chapter_launch)
+
+	# Wire PlanetStage, SloppyBird & CinemaDirector -> HUD
+	stage.bird.telemetry_updated.connect(hud.update_telemetry)
+	stage.bird.hull_changed.connect(hud.update_hull)
+	stage.bird.powerup_changed.connect(hud.update_powerups)
+	stage.score_changed.connect(hud.update_score)
+	stage.stage_progress_changed.connect(hud.update_stage_progress)
+	stage.stage_failed.connect(_on_stage_failed)
+	stage.stage_cleared.connect(_on_stage_cleared)
+
+	stage.cinema.cutscene_started.connect(_on_cutscene_started)
+	stage.cinema.skip_progress_changed.connect(hud.update_skip_progress)
+	stage.cinema.cutscene_finished.connect(_on_cutscene_finished)
+
+	# Wire HUD actions
+	hud.retry_requested.connect(_on_retry)
+	hud.return_to_title_requested.connect(_return_to_title)
+	hud.open_chapters_requested.connect(_open_chapters_from_hud)
+
+	_return_to_title()
+
+
+func _on_play_story() -> void:
+	GameState.start_story_from_beginning()
+	_launch_current_state()
+
+
+func _on_continue_story() -> void:
+	GameState.continue_story()
+	_launch_current_state()
+
+
+func _on_chapter_launch(planet_id: String, mode: GameState.LaunchMode) -> void:
+	GameState.select_chapter_launch(planet_id, mode)
+	_launch_current_state()
+
+
+func _launch_current_state() -> void:
+	title_screen.visible = false
+	hud.hide_defeat()
+	hud.hide_act_three_complete()
+	hud.set_hud_visible(false)
+	stage.launch_planet(GameState.current_planet_id, GameState.launch_mode)
+
+
+func _on_cutscene_started(_kind: String, caption: String, subtitle: String, skippable: bool) -> void:
+	hud.set_hud_visible(false)
+	hud.show_cinema_overlay(caption, subtitle, skippable)
+
+
+func _on_cutscene_finished(kind: String) -> void:
+	hud.hide_cinema_overlay()
+	if kind in ["prologue", "stage_intro", "reentry_burn", "boss_intro"]:
+		hud.set_hud_visible(true)
+		hud.show_moon_hints_if_needed(bool(stage.current_planet.get("airless", false)))
+
+
+func _on_stage_failed(_planet_id: String, at_boss_checkpoint: bool) -> void:
+	hud.show_defeat(at_boss_checkpoint)
+
+
+func _on_stage_cleared(_planet_id: String, _score: int, has_next: bool) -> void:
+	if not has_next:
+		hud.set_hud_visible(false)
+		hud.hide_cinema_overlay()
+		hud.show_act_three_complete()
+
+
+func _on_retry(from_boss_checkpoint: bool) -> void:
+	hud.set_hud_visible(false)
+	stage.retry_current_stage(from_boss_checkpoint)
+
+
+func _return_to_title() -> void:
+	get_tree().paused = false
+	hud.set_hud_visible(false)
+	hud.hide_cinema_overlay()
+	hud.hide_defeat()
+	hud.hide_act_three_complete()
+	stage.start_title_backdrop()
+	title_screen.show_landing()
+
+
+func _open_chapters_from_hud() -> void:
+	get_tree().paused = false
+	hud.set_hud_visible(false)
+	hud.hide_cinema_overlay()
+	hud.hide_defeat()
+	stage.start_title_backdrop()
+	title_screen.open_chapters()

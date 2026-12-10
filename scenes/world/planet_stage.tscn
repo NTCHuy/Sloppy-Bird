@@ -1,0 +1,47 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scenes/world/planet_stage.gd" id="1_stage"]
+[ext_resource type="Script" path="res://scenes/cinema/cinema_director.gd" id="2_cinema"]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sky"]
+sky_top_color = Color(0.02, 0.03, 0.07, 1)
+sky_horizon_color = Color(0.12, 0.16, 0.26, 1)
+ground_bottom_color = Color(0.03, 0.04, 0.08, 1)
+ground_horizon_color = Color(0.12, 0.16, 0.26, 1)
+sun_angle_max = 18.0
+
+[sub_resource type="Sky" id="Sky_world"]
+sky_material = SubResource("ProceduralSkyMaterial_sky")
+
+[sub_resource type="Environment" id="Environment_main"]
+background_mode = 2
+sky = SubResource("Sky_world")
+ambient_light_source = 2
+ambient_light_color = Color(0.32, 0.42, 0.62, 1)
+ambient_light_energy = 0.65
+tonemap_mode = 2
+glow_enabled = true
+glow_intensity = 0.65
+glow_strength = 0.85
+glow_bloom = 0.22
+glow_blend_mode = 1
+
+[node name="PlanetStage" type="Node3D"]
+script = ExtResource("1_stage")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_main")
+
+[node name="SunLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.766044, -0.492404, 0.413176, 0, 0.642788, 0.766044, -0.642788, -0.586824, 0.492404, 0, 12, 10)
+light_color = Color(1, 0.94, 0.84, 1)
+light_energy = 2.4
+shadow_enabled = true
+
+[node name="Camera3D" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4.6, 0.35, 16.2)
+fov = 46.0
+far = 420.0
+
+[node name="CinemaDirector" type="Node" parent="."]
+script = ExtResource("2_cinema")
