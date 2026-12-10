@@ -35,12 +35,23 @@ var _next_powerup_x: float = 28.0
 var _finale_spawned: bool = false
 var _rng := RandomNumberGenerator.new()
 
-# Coastal Cliffs (Earth Act I) flat-vector 3D backdrop
+# Coastal Cliffs / Stratospheric Gale (Earth Act I) flat-vector 3D backdrop
 var _coastal_world: Node3D
+var _sea_mat: StandardMaterial3D
+var _horizon_mat: StandardMaterial3D
+var _coastal_cloud_mat: StandardMaterial3D
 var _hill_layers: Array[Dictionary] = []
 var _coastal_clouds: Array[Node3D] = []
 var _breeze_ribbons: Array[MeshInstance3D] = []
 var _turbine_rotors: Array[Node3D] = []
+
+# Chapter 2 Storm FX & IASA Facility Setpiece
+var _storm_fx_root: Node3D
+var _rain_particles: GPUParticles3D
+var _gust_ribbons: Array[MeshInstance3D] = []
+var _distant_iasa_silhouette: Node3D
+var _iasa_facility: Node3D
+var _iasa_refs: Dictionary = {}
 
 # Space / Outer-Planet backdrop (Act II/III via F12)
 var _space_world: Node3D
@@ -73,6 +84,7 @@ func _ready() -> void:
 	add_child(boss)
 
 	_build_coastal_cliffs_environment()
+	_build_iasa_facility()
 	_build_space_planetary_environment()
 	_build_ghost_trajectory_arc()
 
@@ -91,6 +103,8 @@ func start_title_backdrop() -> void:
 	in_boss_phase = false
 	_clear_dynamic_objects()
 	boss.visible = false
+	if _iasa_facility:
+		_iasa_facility.visible = false
 	apply_planet_environment("earth")
 	bird.configure_for_planet(PlanetsData.get_planet("earth"), 0)
 	cinema.set_title_orbit()
@@ -107,6 +121,8 @@ func launch_planet(planet_id: String, mode: GameState.LaunchMode) -> void:
 	score_changed.emit(score)
 	_clear_dynamic_objects()
 	boss.visible = false
+	if _iasa_facility:
+		_iasa_facility.visible = false
 
 	apply_planet_environment(planet_id)
 	var suit_tier := GameState.get_suit_tier_for_planet(planet_id)
@@ -123,6 +139,9 @@ func launch_planet(planet_id: String, mode: GameState.LaunchMode) -> void:
 		GameState.LaunchMode.STORY_PROLOGUE:
 			_lunar_launchpad.visible = (planet_id == "moon")
 			cinema.play_prologue(current_planet)
+		GameState.LaunchMode.CINEMA_IASA_SEQUENCE:
+			_lunar_launchpad.visible = false
+			_start_iasa_window_slam_sequence(Vector3(11.5, 0.0, 0.0))
 		GameState.LaunchMode.CINEMA_REENTRY:
 			_lunar_launchpad.visible = false
 			cinema.play_reentry_burn(current_planet)
@@ -153,10 +172,14 @@ func retry_current_stage(from_boss_checkpoint: bool) -> void:
 func apply_planet_environment(planet_id: String) -> void:
 	current_planet_id = planet_id
 	current_planet = PlanetsData.get_planet(planet_id)
-	var is_earth := (planet_id == "earth")
+	var is_coastal := planet_id in ["earth", "earth_gale"]
+	var is_gale := (planet_id == "earth_gale")
 
-	_coastal_world.visible = is_earth
-	_space_world.visible = not is_earth
+	_coastal_world.visible = is_coastal
+	_space_world.visible = not is_coastal
+
+	if is_coastal:
+		_apply_coastal_palette(is_gale)
 
 	# Update Sky Gradient ShaderMaterial
 	var env := world_env.environment
@@ -165,7 +188,8 @@ func apply_planet_environment(planet_id: String) -> void:
 		sm.set_shader_parameter("zenith_color", current_planet.get("sky_top", Color(0.14, 0.42, 0.80)))
 		sm.set_shader_parameter("mid_sky_color", current_planet.get("sky_mid", Color(0.42, 0.77, 0.90)))
 		sm.set_shader_parameter("horizon_color", current_planet.get("sky_horizon", Color(1.0, 0.75, 0.48)))
-		sm.set_shader_parameter("ground_color", Color(0.11, 0.53, 0.74) if is_earth else current_planet.get("planet_secondary", Color(0.08, 0.1, 0.16)))
+		var gnd_col: Color = Color(0.04, 0.20, 0.28) if is_gale else (Color(0.11, 0.53, 0.74) if is_coastal else current_planet.get("planet_secondary", Color(0.08, 0.1, 0.16)))
+		sm.set_shader_parameter("ground_color", gnd_col)
 		sm.set_shader_parameter("sun_color", current_planet.get("sun_color", Color(1.0, 0.96, 0.82)))
 		sm.set_shader_parameter("starfield_strength", 1.0 if bool(current_planet.get("airless", false)) else 0.0)
 	if env:
@@ -175,7 +199,7 @@ func apply_planet_environment(planet_id: String) -> void:
 	sun_light.light_color = current_planet.get("sun_color", Color(1.0, 0.94, 0.78))
 	sun_light.light_energy = float(current_planet.get("sun_energy", 1.9))
 
-	if not is_earth:
+	if not is_coastal:
 		var is_gas := planet_id in ["jupiter", "saturn", "uranus", "neptune"]
 		if _planet_mat:
 			_planet_mat.set_shader_parameter("primary_color", current_planet.get("planet_primary", Color.WHITE))
@@ -246,9 +270,10 @@ func _handle_pointer_tap(screen_x: float) -> void:
 
 func _process(delta: float) -> void:
 	# Rotate all minimalist white wind turbine blades cleanly
+	var spin_spd := 4.2 if current_planet_id == "earth_gale" else 2.1
 	for rotor in _turbine_rotors:
 		if is_instance_valid(rotor):
-			rotor.rotation.z -= delta * 2.1
+			rotor.rotation.z -= delta * spin_spd
 
 	if _coastal_world.visible:
 		_coastal_world.global_position.x = bird.global_position.x
@@ -288,6 +313,8 @@ func _process(delta: float) -> void:
 		_finale_spawned = true
 		if bool(current_planet.get("has_boss", false)):
 			_begin_boss_encounter()
+		elif str(current_planet.get("finale_type", "")) == "iasa_window_slam":
+			_start_iasa_window_slam_sequence(Vector3(bird.global_position.x + 11.5, 0.0, 0.0))
 		else:
 			_spawn_set_piece_finale(bird.global_position.x + 15.0)
 
@@ -322,6 +349,12 @@ func _on_cutscene_finished(kind: String) -> void:
 		"boss_defeat":
 			boss.visible = false
 			cinema.play_orbital_escape(current_planet)
+		"iasa_window_slam":
+			cinema.play_iasa_suiting_up(_iasa_facility.global_position, _iasa_refs)
+		"iasa_suiting_up":
+			GameState.mark_planet_completed("earth_gale", score)
+			GameState.unlock_act_two()
+			stage_cleared.emit("earth_gale", score, false)
 		"orbital_escape":
 			GameState.mark_planet_completed(current_planet_id, score)
 			var next_id := PlanetsData.get_next_planet_id(current_planet_id)
@@ -367,7 +400,7 @@ func _spawn_obstacle_pair(x_pos: float) -> void:
 	var gap_y := _rng.randf_range(-1.8, 2.4)
 	var half_gap := gap_h * 0.5
 
-	if current_planet_id == "earth":
+	if current_planet_id in ["earth", "earth_gale"]:
 		_spawn_earth_coastal_obstacle(x_pos, gap_y, half_gap)
 		return
 
@@ -430,6 +463,7 @@ func _spawn_earth_coastal_obstacle(x_pos: float, gap_y: float, half_gap: float) 
 
 
 func _make_coastal_sea_stack(height: float) -> Node3D:
+	var is_gale := (current_planet_id == "earth_gale")
 	var root := Node3D.new()
 	var rock := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
@@ -438,10 +472,11 @@ func _make_coastal_sea_stack(height: float) -> Node3D:
 	cyl.height = height
 	cyl.radial_segments = 6 # Crisp flat-vector hexagonal silhouette
 	rock.mesh = cyl
-	rock.material_override = _make_flat_toon_mat(Color(0.86, 0.62, 0.42), 0.35)
+	var rock_col := Color(0.18, 0.26, 0.40) if is_gale else Color(0.86, 0.62, 0.42)
+	rock.material_override = _make_flat_toon_mat(rock_col, 0.35)
 	root.add_child(rock)
 
-	# Lush emerald grass cap
+	# Lush emerald grass cap (or stormy slate-teal cap on Gale)
 	var cap := MeshInstance3D.new()
 	var cap_c := CylinderMesh.new()
 	cap_c.top_radius = 0.94
@@ -450,10 +485,11 @@ func _make_coastal_sea_stack(height: float) -> Node3D:
 	cap_c.radial_segments = 6
 	cap.mesh = cap_c
 	cap.position = Vector3(0.0, height * 0.5 - 0.14, 0.0)
-	cap.material_override = _make_flat_toon_mat(Color(0.24, 0.72, 0.46), 0.45)
+	var cap_col := Color(0.14, 0.46, 0.52) if is_gale else Color(0.24, 0.72, 0.46)
+	cap.material_override = _make_flat_toon_mat(cap_col, 0.45)
 	root.add_child(cap)
 
-	# Crisp white sea-foam collar at ocean waterline
+	# Crisp white/teal sea-foam collar at ocean waterline
 	var foam := MeshInstance3D.new()
 	var fc := CylinderMesh.new()
 	fc.top_radius = 1.38
@@ -462,12 +498,14 @@ func _make_coastal_sea_stack(height: float) -> Node3D:
 	fc.radial_segments = 10
 	foam.mesh = fc
 	foam.position = Vector3(0.0, -height * 0.5 + 0.08, 0.0)
-	foam.material_override = _make_unshaded_mat(Color(0.95, 0.99, 1.0, 0.92))
+	var foam_col := Color(0.55, 0.88, 0.94, 0.88) if is_gale else Color(0.95, 0.99, 1.0, 0.92)
+	foam.material_override = _make_unshaded_mat(foam_col)
 	root.add_child(foam)
 	return root
 
 
 func _make_coastal_arch_pillar(height: float) -> Node3D:
+	var is_gale := (current_planet_id == "earth_gale")
 	var root := Node3D.new()
 	var rock := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
@@ -476,8 +514,19 @@ func _make_coastal_arch_pillar(height: float) -> Node3D:
 	cyl.height = height
 	cyl.radial_segments = 6
 	rock.mesh = cyl
-	rock.material_override = _make_flat_toon_mat(Color(0.82, 0.56, 0.38), 0.35)
+	var col := Color(0.15, 0.22, 0.36) if is_gale else Color(0.82, 0.56, 0.38)
+	rock.material_override = _make_flat_toon_mat(col, 0.35)
 	root.add_child(rock)
+	if is_gale:
+		# Blinking red aerospace perimeter beacon on upper cliff arch
+		var beacon := MeshInstance3D.new()
+		var bsph := SphereMesh.new()
+		bsph.radius = 0.16
+		bsph.height = 0.32
+		beacon.mesh = bsph
+		beacon.position = Vector3(0.0, -height * 0.5 + 0.16, 0.0)
+		beacon.material_override = _make_unshaded_mat(Color(1.0, 0.28, 0.28))
+		root.add_child(beacon)
 	return root
 
 
@@ -693,13 +742,14 @@ func _build_coastal_cliffs_environment() -> void:
 	_coastal_world.name = "CoastalCliffsBackdrop"
 	add_child(_coastal_world)
 
-	# 1. Flat-Shaded Turquoise Ocean Plane + Distant Golden Horizon Shimmer
+	# 1. Flat-Shaded Ocean Plane + Distant Horizon Shimmer
 	var sea := MeshInstance3D.new()
 	var splane := PlaneMesh.new()
 	splane.size = Vector2(220.0, 110.0)
 	sea.mesh = splane
 	sea.position = Vector3(0.0, -6.2, -32.0)
-	sea.material_override = _make_unshaded_mat(Color(0.11, 0.53, 0.74))
+	_sea_mat = _make_unshaded_mat(Color(0.11, 0.53, 0.74))
+	sea.material_override = _sea_mat
 	_coastal_world.add_child(sea)
 
 	var horizon_bar := MeshInstance3D.new()
@@ -707,7 +757,8 @@ func _build_coastal_cliffs_environment() -> void:
 	hplane.size = Vector2(220.0, 12.0)
 	horizon_bar.mesh = hplane
 	horizon_bar.position = Vector3(0.0, -6.16, -68.0)
-	horizon_bar.material_override = _make_unshaded_mat(Color(0.56, 0.85, 0.90))
+	_horizon_mat = _make_unshaded_mat(Color(0.56, 0.85, 0.90))
+	horizon_bar.material_override = _horizon_mat
 	_coastal_world.add_child(horizon_bar)
 
 	# 2. Three Layered Flat-Shaded Parallax Hill Ridges (no noisy textures)
@@ -740,10 +791,10 @@ func _build_coastal_cliffs_environment() -> void:
 
 			_coastal_world.add_child(holder)
 			tiles.append(holder)
-		_hill_layers.append({"tiles": tiles, "width": tile_w, "speed": float(spec["speed"])})
+		_hill_layers.append({"tiles": tiles, "width": tile_w, "speed": float(spec["speed"]), "mat": rmat})
 
-	# 3. Crisp Flat-Vector Coastal Clouds
-	var cloud_mat := _make_unshaded_mat(Color(1.0, 0.97, 0.92, 0.94))
+	# 3. Crisp Flat-Vector Coastal / Storm Cloud Banks
+	_coastal_cloud_mat = _make_unshaded_mat(Color(1.0, 0.97, 0.92, 0.94))
 	for i in range(10):
 		var cnode := Node3D.new()
 		cnode.position = Vector3(
@@ -759,7 +810,7 @@ func _build_coastal_cliffs_environment() -> void:
 			puff.mesh = sph
 			puff.position = Vector3(float(p - 1) * 1.35, 0.15 if p == 1 else -0.1, 0.0)
 			puff.scale = Vector3(1.45, 0.68, 0.55)
-			puff.material_override = cloud_mat
+			puff.material_override = _coastal_cloud_mat
 			cnode.add_child(puff)
 		_coastal_world.add_child(cnode)
 		_coastal_clouds.append(cnode)
@@ -775,6 +826,74 @@ func _build_coastal_cliffs_environment() -> void:
 		b.position = Vector3(_rng.randf_range(-16.0, 22.0), -2.2 + float(i) * 1.3, -2.5)
 		_coastal_world.add_child(b)
 		_breeze_ribbons.append(b)
+
+	# 5. Chapter 2 Storm FX Root (Rain Streaks, Wind Gust Ribbons, Restricted IASA Silhouette)
+	_storm_fx_root = Node3D.new()
+	_storm_fx_root.name = "StormFX"
+	_storm_fx_root.visible = false
+	_coastal_world.add_child(_storm_fx_root)
+
+	_rain_particles = GPUParticles3D.new()
+	_rain_particles.amount = 140
+	_rain_particles.lifetime = 0.85
+	_rain_particles.position = Vector3(6.0, 9.5, -1.0)
+	var rproc := ParticleProcessMaterial.new()
+	rproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	rproc.emission_box_extents = Vector3(18.0, 1.0, 6.0)
+	rproc.direction = Vector3(-0.36, -1.0, 0.0).normalized()
+	rproc.spread = 4.0
+	rproc.initial_velocity_min = 22.0
+	rproc.initial_velocity_max = 28.0
+	rproc.gravity = Vector3(-9.0, -18.0, 0.0)
+	_rain_particles.process_material = rproc
+	var rbox := BoxMesh.new()
+	rbox.size = Vector3(0.028, 0.72, 0.028)
+	rbox.material = _make_unshaded_mat(Color(0.68, 0.90, 1.0, 0.44))
+	_rain_particles.draw_pass_1 = rbox
+	_rain_particles.rotation.z = -0.34
+	_storm_fx_root.add_child(_rain_particles)
+
+	var gust_mat := _make_unshaded_mat(Color(0.55, 0.92, 1.0, 0.36))
+	for i in range(10):
+		var g := MeshInstance3D.new()
+		var gbox := BoxMesh.new()
+		gbox.size = Vector3(_rng.randf_range(4.2, 7.2), 0.065, 0.04)
+		g.mesh = gbox
+		g.material_override = gust_mat
+		g.position = Vector3(_rng.randf_range(-18.0, 26.0), _rng.randf_range(-3.6, 5.2), _rng.randf_range(-3.0, 1.0))
+		_storm_fx_root.add_child(g)
+		_gust_ribbons.append(g)
+
+	# Distant restricted aerospace dome silhouette on the far horizon
+	_distant_iasa_silhouette = Node3D.new()
+	_distant_iasa_silhouette.position = Vector3(14.0, -3.5, -24.0)
+	_storm_fx_root.add_child(_distant_iasa_silhouette)
+	var sil_mat := _make_unshaded_mat(Color(0.18, 0.36, 0.50))
+	var dome := MeshInstance3D.new()
+	var dsph := SphereMesh.new()
+	dsph.radius = 2.6
+	dsph.height = 5.2
+	dome.mesh = dsph
+	dome.scale = Vector3(1.6, 0.85, 0.6)
+	dome.material_override = sil_mat
+	_distant_iasa_silhouette.add_child(dome)
+	var spire := MeshInstance3D.new()
+	var scyl := CylinderMesh.new()
+	scyl.top_radius = 0.1
+	scyl.bottom_radius = 0.25
+	scyl.height = 4.2
+	spire.mesh = scyl
+	spire.position = Vector3(3.2, 1.8, 0.0)
+	spire.material_override = sil_mat
+	_distant_iasa_silhouette.add_child(spire)
+	var sbeacon := MeshInstance3D.new()
+	var bdot := SphereMesh.new()
+	bdot.radius = 0.22
+	bdot.height = 0.44
+	sbeacon.mesh = bdot
+	sbeacon.position = Vector3(3.2, 4.0, 0.0)
+	sbeacon.material_override = _make_unshaded_mat(Color(1.0, 0.30, 0.30))
+	_distant_iasa_silhouette.add_child(sbeacon)
 
 
 func _make_background_wind_turbine(mat: Material) -> Node3D:
@@ -973,13 +1092,300 @@ func _update_coastal_parallax(delta: float) -> void:
 			if tile.position.x < -w:
 				tile.position.x += w * 2.0
 	for cn in _coastal_clouds:
-		cn.position.x -= scroll_base * 0.15 * delta
+		cn.position.x -= scroll_base * (0.28 if current_planet_id == "earth_gale" else 0.15) * delta
 		if cn.position.x < -42.0:
 			cn.position.x = 42.0
 	for br in _breeze_ribbons:
 		br.position.x -= (scroll_base * 0.85 + 3.0) * delta
 		if br.position.x < -24.0:
 			br.position.x = 26.0
+	if _storm_fx_root and _storm_fx_root.visible:
+		for g in _gust_ribbons:
+			g.position.x -= 22.0 * delta
+			if g.position.x < -24.0:
+				g.position.x = 28.0
+
+
+func _apply_coastal_palette(is_gale: bool) -> void:
+	if _sea_mat:
+		_sea_mat.albedo_color = Color(0.04, 0.20, 0.28) if is_gale else Color(0.11, 0.53, 0.74)
+	if _horizon_mat:
+		_horizon_mat.albedo_color = Color(0.18, 0.42, 0.50) if is_gale else Color(0.56, 0.85, 0.90)
+	if _coastal_cloud_mat:
+		_coastal_cloud_mat.albedo_color = Color(0.14, 0.28, 0.44, 0.94) if is_gale else Color(1.0, 0.97, 0.92, 0.94)
+	var gale_hills := [Color(0.09, 0.15, 0.28), Color(0.08, 0.23, 0.31), Color(0.07, 0.28, 0.32)]
+	var sun_hills := [Color(0.46, 0.64, 0.84), Color(0.22, 0.60, 0.56), Color(0.17, 0.54, 0.42)]
+	for i in range(_hill_layers.size()):
+		var rmat := _hill_layers[i].get("mat") as StandardMaterial3D
+		if rmat:
+			rmat.albedo_color = gale_hills[i] if is_gale else sun_hills[i]
+	if _storm_fx_root:
+		_storm_fx_root.visible = is_gale
+	if _rain_particles:
+		_rain_particles.emitting = is_gale
+
+
+func _start_iasa_window_slam_sequence(fac_pos: Vector3) -> void:
+	is_running_stage = false
+	_clear_obstacles_only()
+	if _iasa_facility:
+		_iasa_facility.global_position = fac_pos
+		_iasa_facility.visible = true
+	_reset_iasa_facility_state()
+	cinema.play_iasa_window_slam(fac_pos, _iasa_refs)
+
+
+func _reset_iasa_facility_state() -> void:
+	var keys: Array = _iasa_refs.get("console_keys", [])
+	for k in keys:
+		if is_instance_valid(k) and k.material_override is StandardMaterial3D:
+			(k.material_override as StandardMaterial3D).albedo_color = Color(0.22, 0.45, 0.58)
+	var status_ring := _iasa_refs.get("holo_status_ring") as MeshInstance3D
+	if is_instance_valid(status_ring) and status_ring.material_override is StandardMaterial3D:
+		(status_ring.material_override as StandardMaterial3D).albedo_color = Color(1.0, 0.34, 0.34, 0.85)
+	var probe := _iasa_refs.get("holo_probe") as Node3D
+	if is_instance_valid(probe):
+		probe.rotation = Vector3.ZERO
+	var engs: Array = _iasa_refs.get("engineers", [])
+	var base_xs := [2.2, 4.6]
+	for i in range(mini(engs.size(), 2)):
+		var e: Node3D = engs[i]
+		if is_instance_valid(e):
+			e.position = Vector3(base_xs[i], -2.15, -1.6 if i == 0 else -1.9)
+			var arms: Array = e.get_meta("arms", [])
+			for a in arms:
+				if is_instance_valid(a):
+					a.rotation.z = 0.25
+
+
+func _build_iasa_facility() -> void:
+	_iasa_facility = Node3D.new()
+	_iasa_facility.name = "IASAFacility"
+	_iasa_facility.visible = false
+	add_child(_iasa_facility)
+
+	var wall_mat := _make_flat_toon_mat(Color(0.92, 0.95, 0.98), 0.35)
+	var trim_mat := _make_flat_toon_mat(Color(0.14, 0.26, 0.48), 0.45)
+	var gold_mat := _make_flat_toon_mat(Color(0.98, 0.76, 0.24), 0.5)
+	var floor_mat := _make_flat_toon_mat(Color(0.18, 0.24, 0.36), 0.2)
+
+	# 1. Sea-cliff foundation & Open Observation Ledge (-X exterior)
+	var cliff := MeshInstance3D.new()
+	var cbox := BoxMesh.new()
+	cbox.size = Vector3(11.0, 4.4, 9.0)
+	cliff.mesh = cbox
+	cliff.position = Vector3(3.2, -4.4, -1.5)
+	cliff.material_override = _make_flat_toon_mat(Color(0.16, 0.25, 0.38), 0.3)
+	_iasa_facility.add_child(cliff)
+
+	var ledge := MeshInstance3D.new()
+	var lbox := BoxMesh.new()
+	lbox.size = Vector3(2.2, 0.32, 3.6)
+	ledge.mesh = lbox
+	ledge.position = Vector3(-0.9, -2.1, 0.0)
+	ledge.material_override = trim_mat
+	_iasa_facility.add_child(ledge)
+
+	# 2. Exterior Console Pad with 3 glowing vector keys
+	var pedestal := MeshInstance3D.new()
+	var pbox := BoxMesh.new()
+	pbox.size = Vector3(0.7, 0.55, 1.1)
+	pedestal.mesh = pbox
+	pedestal.position = Vector3(-0.55, -1.7, 0.0)
+	pedestal.material_override = trim_mat
+	_iasa_facility.add_child(pedestal)
+
+	var console_keys: Array[MeshInstance3D] = []
+	for i in range(3):
+		var key := MeshInstance3D.new()
+		var kbox := BoxMesh.new()
+		kbox.size = Vector3(0.18, 0.08, 0.22)
+		key.mesh = kbox
+		key.position = Vector3(-0.58, -1.39, -0.30 + float(i) * 0.30)
+		key.material_override = _make_unshaded_mat(Color(0.22, 0.45, 0.58))
+		_iasa_facility.add_child(key)
+		console_keys.append(key)
+
+	# 3. Geometric Lab Shell (Floor, Back Wall, Roof, Gold Trim, Panoramic Glass Wall)
+	var lab_floor := MeshInstance3D.new()
+	var lfbox := BoxMesh.new()
+	lfbox.size = Vector3(8.0, 0.3, 8.0)
+	lab_floor.mesh = lfbox
+	lab_floor.position = Vector3(4.0, -2.15, -2.0)
+	lab_floor.material_override = floor_mat
+	_iasa_facility.add_child(lab_floor)
+
+	var back_wall := MeshInstance3D.new()
+	var bwbox := BoxMesh.new()
+	bwbox.size = Vector3(8.0, 6.2, 0.4)
+	back_wall.mesh = bwbox
+	back_wall.position = Vector3(4.0, 0.9, -5.8)
+	back_wall.material_override = wall_mat
+	_iasa_facility.add_child(back_wall)
+
+	var roof := MeshInstance3D.new()
+	var rbox := BoxMesh.new()
+	rbox.size = Vector3(9.4, 0.55, 8.6)
+	roof.mesh = rbox
+	roof.position = Vector3(4.1, 4.1, -2.0)
+	roof.rotation.z = -0.05
+	roof.material_override = wall_mat
+	_iasa_facility.add_child(roof)
+
+	var fascia := MeshInstance3D.new()
+	var fbox := BoxMesh.new()
+	fbox.size = Vector3(0.32, 0.36, 8.6)
+	fascia.mesh = fbox
+	fascia.position = Vector3(-0.45, 3.88, -2.0)
+	fascia.material_override = gold_mat
+	_iasa_facility.add_child(fascia)
+
+	# Panoramic Glass Wall at local X = 0.0
+	var glass := MeshInstance3D.new()
+	var gbox := BoxMesh.new()
+	gbox.size = Vector3(0.08, 5.8, 7.2)
+	glass.mesh = gbox
+	glass.position = Vector3(0.0, 0.85, -1.6)
+	glass.material_override = _make_unshaded_mat(Color(0.42, 0.86, 0.98, 0.24))
+	_iasa_facility.add_child(glass)
+
+	# 4. Glowing Cyan 3D Holographic Wind-Tunnel Simulation inside the Lab
+	var holo_root := Node3D.new()
+	holo_root.position = Vector3(3.2, 0.35, -0.4)
+	_iasa_facility.add_child(holo_root)
+
+	var holo_rings: Array[MeshInstance3D] = []
+	var holo_ring_mat := _make_unshaded_mat(Color(0.28, 0.92, 1.0, 0.55))
+	for i in range(4):
+		var hr := MeshInstance3D.new()
+		var htor := TorusMesh.new()
+		htor.inner_radius = 0.92
+		htor.outer_radius = 0.99
+		hr.mesh = htor
+		hr.rotation = Vector3(0.0, 0.0, PI * 0.5)
+		hr.position = Vector3(-1.5 + float(i) * 1.0, 0.0, 0.0)
+		hr.material_override = holo_ring_mat
+		holo_root.add_child(hr)
+		holo_rings.append(hr)
+
+	var holo_status_ring := MeshInstance3D.new()
+	var stor := TorusMesh.new()
+	stor.inner_radius = 1.18
+	stor.outer_radius = 1.28
+	holo_status_ring.mesh = stor
+	holo_status_ring.rotation = Vector3(0.0, 0.0, PI * 0.5)
+	holo_status_ring.material_override = _make_unshaded_mat(Color(1.0, 0.34, 0.34, 0.85))
+	holo_root.add_child(holo_status_ring)
+
+	var holo_probe := Node3D.new()
+	holo_root.add_child(holo_probe)
+	var pbody := MeshInstance3D.new()
+	var pcyl := CylinderMesh.new()
+	pcyl.top_radius = 0.04
+	pcyl.bottom_radius = 0.34
+	pcyl.height = 0.95
+	pcyl.radial_segments = 12
+	pbody.mesh = pcyl
+	pbody.rotation = Vector3(0.0, 0.0, -PI * 0.5)
+	pbody.material_override = _make_unshaded_mat(Color(0.65, 0.98, 1.0, 0.92))
+	holo_probe.add_child(pbody)
+
+	# 5. Two Stylized Flat-Vector IASA Engineers
+	var engineers: Array[Node3D] = []
+	var eng_positions := [Vector3(2.2, -2.15, -1.6), Vector3(4.6, -2.15, -1.9)]
+	for i in range(2):
+		var eng := _make_flat_vector_engineer(wall_mat, trim_mat, i == 0)
+		eng.position = eng_positions[i]
+		_iasa_facility.add_child(eng)
+		engineers.append(eng)
+
+	# 6. Warm Assembly Bay Perch (for Suiting Up cutscene)
+	var perch := MeshInstance3D.new()
+	var perch_cyl := CylinderMesh.new()
+	perch_cyl.top_radius = 0.52
+	perch_cyl.bottom_radius = 0.65
+	perch_cyl.height = 0.9
+	perch.mesh = perch_cyl
+	perch.position = Vector3(4.2, -1.55, -3.8)
+	perch.material_override = gold_mat
+	_iasa_facility.add_child(perch)
+
+	var spot_cone := MeshInstance3D.new()
+	var sc := CylinderMesh.new()
+	sc.top_radius = 0.45
+	sc.bottom_radius = 1.65
+	sc.height = 4.6
+	spot_cone.mesh = sc
+	spot_cone.position = Vector3(4.2, 0.8, -3.8)
+	spot_cone.material_override = _make_unshaded_mat(Color(1.0, 0.92, 0.65, 0.16))
+	_iasa_facility.add_child(spot_cone)
+
+	_iasa_refs = {
+		"console_keys": console_keys,
+		"holo_root": holo_root,
+		"holo_rings": holo_rings,
+		"holo_probe": holo_probe,
+		"holo_status_ring": holo_status_ring,
+		"engineers": engineers,
+		"perch_local": Vector3(4.2, -0.78, -3.8),
+	}
+
+
+func _make_flat_vector_engineer(coat_mat: Material, accent_mat: Material, with_cap: bool) -> Node3D:
+	var root := Node3D.new()
+	var body := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.24
+	cyl.bottom_radius = 0.32
+	cyl.height = 1.05
+	cyl.radial_segments = 12
+	body.mesh = cyl
+	body.position = Vector3(0.0, 0.55, 0.0)
+	body.material_override = coat_mat
+	root.add_child(body)
+
+	var head := MeshInstance3D.new()
+	var sph := SphereMesh.new()
+	sph.radius = 0.22
+	sph.height = 0.44
+	head.mesh = sph
+	head.position = Vector3(0.0, 1.28, 0.0)
+	head.material_override = _make_flat_toon_mat(Color(0.95, 0.78, 0.65), 0.3)
+	root.add_child(head)
+
+	var glasses := MeshInstance3D.new()
+	var gbox := BoxMesh.new()
+	gbox.size = Vector3(0.32, 0.08, 0.32)
+	glasses.mesh = gbox
+	glasses.position = Vector3(-0.08, 1.30, 0.0)
+	glasses.material_override = accent_mat
+	root.add_child(glasses)
+
+	if with_cap:
+		var badge := MeshInstance3D.new()
+		var bbox := BoxMesh.new()
+		bbox.size = Vector3(0.28, 0.10, 0.28)
+		badge.mesh = bbox
+		badge.position = Vector3(0.0, 1.48, 0.0)
+		badge.material_override = accent_mat
+		root.add_child(badge)
+
+	var arms: Array[Node3D] = []
+	for s in [-1.0, 1.0]:
+		var pivot := Node3D.new()
+		pivot.position = Vector3(0.0, 0.96, s * 0.30)
+		pivot.rotation.z = 0.25
+		root.add_child(pivot)
+		var arm := MeshInstance3D.new()
+		var abox := BoxMesh.new()
+		abox.size = Vector3(0.14, 0.52, 0.14)
+		arm.mesh = abox
+		arm.position = Vector3(0.0, -0.22, 0.0)
+		arm.material_override = coat_mat
+		pivot.add_child(arm)
+		arms.append(pivot)
+	root.set_meta("arms", arms)
+	return root
 
 
 func _update_space_parallax(delta: float) -> void:

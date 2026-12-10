@@ -6,6 +6,7 @@ extends CanvasLayer
 signal retry_requested(from_boss_checkpoint: bool)
 signal return_to_title_requested
 signal open_chapters_requested
+signal launch_next_chapter_requested(planet_id: String)
 
 const PlanetsData = preload("res://data/planets.gd")
 const StoryActsData = preload("res://data/story_acts.gd")
@@ -47,7 +48,10 @@ var _mute_toggle: CheckButton
 var _defeat_overlay: Control
 var _defeat_title: Label
 var _defeat_boss_btn: Button
+var _visor_boot_overlay: Control
+var _visor_scanline: ColorRect
 var _act_one_complete_overlay: Control
+var _act_two_unlocked_overlay: Control
 var _act_complete_overlay: Control
 
 
@@ -59,7 +63,9 @@ func _ready() -> void:
 	hide_cinema_overlay()
 	_pause_overlay.visible = false
 	_defeat_overlay.visible = false
+	_visor_boot_overlay.visible = false
 	_act_one_complete_overlay.visible = false
+	_act_two_unlocked_overlay.visible = false
 	_act_complete_overlay.visible = false
 
 
@@ -216,6 +222,35 @@ func show_act_one_complete() -> void:
 
 func hide_act_one_complete() -> void:
 	_act_one_complete_overlay.visible = false
+
+
+func show_act_two_unlocked() -> void:
+	_act_two_unlocked_overlay.visible = true
+
+
+func hide_act_two_unlocked() -> void:
+	_act_two_unlocked_overlay.visible = false
+
+
+func play_visor_boot_animation(telemetry: Dictionary) -> void:
+	## Diegetic Visor Reveal: powers on the Living Physics HUD for the very first time!
+	_act_one_hidden = false
+	update_telemetry(telemetry)
+	update_hull(3, 3)
+	update_score(0)
+	update_stage_progress(1.0, false, "", 0, 0.0)
+	_hud_root.visible = true
+	_hud_root.modulate.a = 0.0
+	_visor_boot_overlay.visible = true
+	_visor_boot_overlay.modulate.a = 0.92
+	_visor_scanline.position.y = 0.0
+
+	var vp_h := get_viewport().get_visible_rect().size.y
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(_hud_root, "modulate:a", 1.0, 1.1).set_trans(Tween.TRANS_SINE)
+	tw.tween_property(_visor_scanline, "position:y", vp_h, 0.95).set_trans(Tween.TRANS_CUBIC)
+	tw.tween_property(_visor_boot_overlay, "modulate:a", 0.0, 1.35).set_delay(0.35)
+	tw.chain().tween_callback(func(): _visor_boot_overlay.visible = false)
 
 
 func show_act_three_complete() -> void:
@@ -587,7 +622,7 @@ func _build_ui() -> void:
 	_act_one_complete_overlay = _build_modal_backdrop()
 	add_child(_act_one_complete_overlay)
 	var c1_card := _make_pill_panel(Color(0.06, 0.11, 0.20, 0.94), Color(0.45, 0.88, 0.76, 0.55))
-	c1_card.custom_minimum_size = Vector2(380, 190)
+	c1_card.custom_minimum_size = Vector2(440, 190)
 	(_act_one_complete_overlay.get_meta("center") as CenterContainer).add_child(c1_card)
 	var c1_vb := VBoxContainer.new()
 	c1_vb.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -603,8 +638,15 @@ func _build_ui() -> void:
 
 	var c1_btns := HBoxContainer.new()
 	c1_btns.alignment = BoxContainer.ALIGNMENT_CENTER
-	c1_btns.add_theme_constant_override("separation", 12)
+	c1_btns.add_theme_constant_override("separation", 10)
 	c1_vb.add_child(c1_btns)
+
+	var c1_next := _make_action_button("Continue")
+	c1_next.pressed.connect(func():
+		hide_act_one_complete()
+		launch_next_chapter_requested.emit("earth_gale")
+	)
+	c1_btns.add_child(c1_next)
 
 	var c1_again := _make_action_button("Fly Again")
 	c1_again.pressed.connect(func():
@@ -619,6 +661,70 @@ func _build_ui() -> void:
 		open_chapters_requested.emit()
 	)
 	c1_btns.add_child(c1_chap)
+
+	# 5b. Diegetic Visor Boot-Up Scanline Overlay
+	_visor_boot_overlay = Control.new()
+	_visor_boot_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_visor_boot_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_visor_boot_overlay.visible = false
+	add_child(_visor_boot_overlay)
+
+	var vframe := ColorRect.new()
+	vframe.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vframe.color = Color(0.24, 0.85, 1.0, 0.14)
+	vframe.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_visor_boot_overlay.add_child(vframe)
+
+	_visor_scanline = ColorRect.new()
+	_visor_scanline.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_visor_scanline.custom_minimum_size = Vector2(0, 6)
+	_visor_scanline.color = Color(0.55, 0.96, 1.0, 0.85)
+	_visor_scanline.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_visor_boot_overlay.add_child(_visor_scanline)
+
+	# 5c. Act II Unlocked Modal (after IASA Suiting Up)
+	_act_two_unlocked_overlay = _build_modal_backdrop()
+	add_child(_act_two_unlocked_overlay)
+	var a2_card := _make_pill_panel(Color(0.05, 0.10, 0.20, 0.95), Color(0.98, 0.78, 0.26, 0.65))
+	a2_card.custom_minimum_size = Vector2(440, 200)
+	(_act_two_unlocked_overlay.get_meta("center") as CenterContainer).add_child(a2_card)
+	var a2_vb := VBoxContainer.new()
+	a2_vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	a2_vb.add_theme_constant_override("separation", 14)
+	a2_card.add_child(a2_vb)
+
+	var a2_lbl := Label.new()
+	a2_lbl.text = "ACT II UNLOCKED"
+	a2_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	a2_lbl.add_theme_font_size_override("font_size", 22)
+	a2_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+	a2_vb.add_child(a2_lbl)
+
+	var a2_btns := HBoxContainer.new()
+	a2_btns.alignment = BoxContainer.ALIGNMENT_CENTER
+	a2_btns.add_theme_constant_override("separation", 10)
+	a2_vb.add_child(a2_btns)
+
+	var a2_moon := _make_action_button("Launch Moon")
+	a2_moon.pressed.connect(func():
+		hide_act_two_unlocked()
+		launch_next_chapter_requested.emit("moon")
+	)
+	a2_btns.add_child(a2_moon)
+
+	var a2_chap := _make_action_button("Chapters")
+	a2_chap.pressed.connect(func():
+		hide_act_two_unlocked()
+		open_chapters_requested.emit()
+	)
+	a2_btns.add_child(a2_chap)
+
+	var a2_title := _make_action_button("Title")
+	a2_title.pressed.connect(func():
+		hide_act_two_unlocked()
+		return_to_title_requested.emit()
+	)
+	a2_btns.add_child(a2_title)
 
 	# 6. Act III Finale -> Coming Soon Roadmap (Debug Unlock Path)
 	_act_complete_overlay = _build_modal_backdrop()

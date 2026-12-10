@@ -85,6 +85,11 @@ func set_planet_soundscape(planet_id: String) -> void:
 			_target_chord = PackedFloat32Array([261.63, 329.63, 392.0, 587.33])
 			_target_ambient_gain = 0.22
 			_target_wind = 0.16
+		"earth_gale":
+			# Moody minor-add9 storm wind chord
+			_target_chord = PackedFloat32Array([174.61, 207.65, 261.63, 349.23])
+			_target_ambient_gain = 0.22
+			_target_wind = 0.65
 		"mars":
 			# Open fifth desert resonance
 			_target_chord = PackedFloat32Array([220.0, 293.66, 329.63, 440.0])
@@ -213,6 +218,84 @@ func play_orbital_ignition() -> void:
 		"phase": 0.0,
 	})
 	play_chime(5, 329.63)
+
+
+func play_window_thud() -> void:
+	_add_voice({
+		"type": "impact",
+		"freq": 195.0,
+		"freq_end": 58.0,
+		"age": 0.0,
+		"dur": 0.22,
+		"vol": 0.45,
+		"phase": 0.0,
+	})
+	_add_voice({
+		"type": "bell",
+		"freq": 520.0,
+		"freq_end": 505.0,
+		"age": 0.0,
+		"dur": 0.16,
+		"vol": 0.18,
+		"phase": 0.0,
+	})
+
+
+func play_glass_slide() -> void:
+	_add_voice({
+		"type": "whoosh",
+		"freq": 660.0,
+		"freq_end": 340.0,
+		"age": 0.0,
+		"dur": 0.55,
+		"vol": 0.14,
+		"phase": 0.0,
+	})
+
+
+func play_console_peck(step: int) -> void:
+	var f: float = 587.33 * PENTATONIC[step % 5]
+	_add_voice({
+		"type": "bell",
+		"freq": f,
+		"freq_end": f * 1.01,
+		"age": 0.0,
+		"dur": 0.28,
+		"vol": 0.28,
+		"phase": 0.0,
+	})
+
+
+func play_hologram_stabilized() -> void:
+	play_chime(0, 440.0)
+	play_chime(2, 440.0)
+	play_chime(4, 440.0)
+
+
+func play_suit_equip_click(step: int) -> void:
+	_add_voice({
+		"type": "noise",
+		"freq": 0.4,
+		"freq_end": 0.15,
+		"age": 0.0,
+		"dur": 0.07,
+		"vol": 0.20,
+		"phase": 0.0,
+	})
+	play_chime(step % 5, 392.0)
+
+
+func play_visor_boot_chime() -> void:
+	for freq in [329.63, 440.0, 523.25, 659.25]:
+		_add_voice({
+			"type": "bell",
+			"freq": freq,
+			"freq_end": freq,
+			"age": 0.0,
+			"dur": 0.95,
+			"vol": 0.22,
+			"phase": 0.0,
+		})
 
 
 func _add_voice(v: Dictionary) -> void:

@@ -39,6 +39,9 @@ var _flap_anim: float = 0.0
 var _reentry_heat_override: float = 0.0
 var _suit_state: int = 0 # GameState.SuitState.BARE
 var _time: float = 0.0
+var _squish_amount: float = 0.0
+var _wing_splay_override: float = -1.0
+var _peck_tilt: float = 0.0
 
 # Continuous Ribbon Trail
 const RIBBON_POINTS := 18
@@ -103,7 +106,14 @@ func apply_suit_state(state: int) -> void:
 	var is_suited := (state == GameState.SuitState.IASA_SUITED)
 	if _suit_root:
 		_suit_root.visible = is_suited
+	if _poncho_mesh:
+		_poncho_mesh.visible = is_suited
+	if _thruster_pack:
+		_thruster_pack.visible = is_suited
+	if _visor_mesh:
+		_visor_mesh.visible = is_suited
 	if not is_suited:
+		clear_cutscene_pose()
 		if _shield_bubble:
 			_shield_bubble.visible = false
 		if _gyro_ring:
@@ -115,6 +125,33 @@ func apply_suit_state(state: int) -> void:
 	else:
 		if _plasma_shell:
 			_plasma_shell.visible = true
+
+
+func set_iasa_piece_visibility(poncho: bool, pack: bool, visor: bool) -> void:
+	var any_piece := poncho or pack or visor
+	_suit_state = GameState.SuitState.IASA_SUITED if any_piece else GameState.SuitState.BARE
+	if _suit_root:
+		_suit_root.visible = any_piece
+	if _poncho_mesh:
+		_poncho_mesh.visible = poncho
+	if _thruster_pack:
+		_thruster_pack.visible = pack
+	if _visor_mesh:
+		_visor_mesh.visible = visor
+
+
+func set_cutscene_pose(squish: float, peck: float, wing_splay: float = -1.0) -> void:
+	_squish_amount = clampf(squish, 0.0, 1.0)
+	_peck_tilt = clampf(peck, 0.0, 1.0)
+	_wing_splay_override = wing_splay
+
+
+func clear_cutscene_pose() -> void:
+	_squish_amount = 0.0
+	_peck_tilt = 0.0
+	_wing_splay_override = -1.0
+	if _rig_root:
+		_rig_root.scale = Vector3.ONE
 
 
 func set_cinematic_mode(cinematic: bool) -> void:
@@ -302,6 +339,10 @@ func _step_planetary_physics(delta: float) -> void:
 		drag_force_n = drag_accel.length() * GameState.BIRD_MASS_KG
 		var wind_damp := 0.35 if gyro_timer > 0.0 else 1.0
 		current_wind = PlanetsData.sample_wind_shear(planet, global_position.y) * wind_damp
+		if str(planet.get("id", "")) == "earth_gale":
+			# Dynamic gale gust surge so players feel the storm pushing against wings
+			var gust := sin(_time * 1.9) * 1.15
+			current_wind += Vector2(-0.8 + gust * 0.65, gust * 0.85)
 		velocity += (drag_accel + current_wind) * delta
 		velocity.x = lerpf(velocity.x, cruise + current_wind.x * 0.45, delta * 1.4)
 		if gyro_timer > 0.0:
@@ -361,26 +402,47 @@ func _update_visual_rig(delta: float) -> void:
 	if _rig_root == null:
 		return
 
+	if _squish_amount > 0.001:
+		var sq := Vector3(lerpf(1.0, 0.52, _squish_amount), lerpf(1.0, 1.24, _squish_amount), lerpf(1.0, 1.28, _squish_amount))
+		_rig_root.scale = _rig_root.scale.lerp(sq, clampf(delta * 18.0, 0.0, 1.0))
+	else:
+		_rig_root.scale = _rig_root.scale.lerp(Vector3.ONE, clampf(delta * 12.0, 0.0, 1.0))
+
 	if is_gameplay_active:
 		var target_pitch := clampf(atan2(velocity.y, maxf(velocity.x, 3.0)), -0.54, 0.48)
 		var pitch_rate := 12.0 if velocity.y > 0.0 else 7.5
 		_rig_root.rotation.z = lerpf(_rig_root.rotation.z, target_pitch, clampf(delta * pitch_rate, 0.0, 1.0))
-		_rig_root.rotation.x = lerpf(_rig_root.rotation.x, sin(_time * 2.6) * 0.06, clampf(delta * 5.0, 0.0, 1.0))
+		var bank := sin(_time * 2.6) * 0.06
+		if str(planet.get("id", "")) == "earth_gale":
+			bank += clampf(-current_wind.x * 0.09, -0.32, 0.32) + sin(_time * 5.2) * 0.08
+		_rig_root.rotation.x = lerpf(_rig_root.rotation.x, bank, clampf(delta * 6.0, 0.0, 1.0))
 	else:
-		_rig_root.rotation.z = lerpf(_rig_root.rotation.z, 0.04 * sin(_time * 1.4), clampf(delta * 5.0, 0.0, 1.0))
+		var cine_pitch := -_peck_tilt * 0.58 if _peck_tilt > 0.001 else 0.04 * sin(_time * 1.4)
+		_rig_root.rotation.z = lerpf(_rig_root.rotation.z, cine_pitch, clampf(delta * 14.0, 0.0, 1.0))
+		_rig_root.rotation.x = lerpf(_rig_root.rotation.x, 0.0, clampf(delta * 8.0, 0.0, 1.0))
 
 	# Snappy flat-vector wing downstroke + natural coastal glide dihedral
 	_flap_anim = maxf(_flap_anim - delta * 4.0, 0.0)
 	var glide_angle := 0.16 + sin(_time * 3.8) * 0.10
+	if str(planet.get("id", "")) == "earth_gale" and is_gameplay_active:
+		glide_angle += sin(_time * 8.0) * 0.09
 	var flap_stroke := pow(sin(_flap_anim * PI), 0.75) * 1.18 if _flap_anim > 0.0 else 0.0
 	var tuck_angle := -0.52 * clampf(_reentry_heat_override, 0.0, 1.0)
 	var wing_rot := glide_angle - flap_stroke + tuck_angle
-	if _left_wing_pivot:
-		_left_wing_pivot.rotation.x = wing_rot
-		_left_wing_pivot.rotation.y = -0.30 * clampf(_reentry_heat_override, 0.0, 1.0)
-	if _right_wing_pivot:
-		_right_wing_pivot.rotation.x = -wing_rot
-		_right_wing_pivot.rotation.y = 0.30 * clampf(_reentry_heat_override, 0.0, 1.0)
+	if _wing_splay_override >= 0.0:
+		if _left_wing_pivot:
+			_left_wing_pivot.rotation.x = lerpf(_left_wing_pivot.rotation.x, 0.12, clampf(delta * 16.0, 0.0, 1.0))
+			_left_wing_pivot.rotation.y = lerpf(_left_wing_pivot.rotation.y, _wing_splay_override, clampf(delta * 16.0, 0.0, 1.0))
+		if _right_wing_pivot:
+			_right_wing_pivot.rotation.x = lerpf(_right_wing_pivot.rotation.x, -0.12, clampf(delta * 16.0, 0.0, 1.0))
+			_right_wing_pivot.rotation.y = lerpf(_right_wing_pivot.rotation.y, -_wing_splay_override, clampf(delta * 16.0, 0.0, 1.0))
+	else:
+		if _left_wing_pivot:
+			_left_wing_pivot.rotation.x = wing_rot
+			_left_wing_pivot.rotation.y = lerpf(_left_wing_pivot.rotation.y, -0.30 * clampf(_reentry_heat_override, 0.0, 1.0), clampf(delta * 12.0, 0.0, 1.0))
+		if _right_wing_pivot:
+			_right_wing_pivot.rotation.x = -wing_rot
+			_right_wing_pivot.rotation.y = lerpf(_right_wing_pivot.rotation.y, 0.30 * clampf(_reentry_heat_override, 0.0, 1.0), clampf(delta * 12.0, 0.0, 1.0))
 
 	_rig_root.visible = (invuln_timer <= 0.0) or (int(invuln_timer * 16.0) % 2 == 0)
 

@@ -23,10 +23,12 @@ func _ready() -> void:
 	stage.cinema.cutscene_started.connect(_on_cutscene_started)
 	stage.cinema.skip_progress_changed.connect(hud.update_skip_progress)
 	stage.cinema.cutscene_finished.connect(_on_cutscene_finished)
+	stage.cinema.visor_hud_boot_triggered.connect(_on_visor_hud_boot_triggered)
 
 	hud.retry_requested.connect(_on_retry)
 	hud.return_to_title_requested.connect(_return_to_title)
 	hud.open_chapters_requested.connect(_open_chapters_from_hud)
+	hud.launch_next_chapter_requested.connect(_on_launch_next_chapter)
 
 	_return_to_title()
 
@@ -50,6 +52,7 @@ func _launch_current_state() -> void:
 	title_screen.visible = false
 	hud.hide_defeat()
 	hud.hide_act_one_complete()
+	hud.hide_act_two_unlocked()
 	hud.hide_act_three_complete()
 	hud.set_act_one_mode(GameState.is_act_one(GameState.current_planet_id))
 	hud.set_gameplay_pausable(false)
@@ -76,12 +79,29 @@ func _on_stage_failed(_planet_id: String, at_boss_checkpoint: bool) -> void:
 	hud.show_defeat(at_boss_checkpoint)
 
 
+func _on_visor_hud_boot_triggered() -> void:
+	hud.play_visor_boot_animation({
+		"planet_name": "Earth",
+		"gravity": 9.81,
+		"weight_kg": 10.0,
+		"pressure_atm": 1.0,
+		"heat": 0.0,
+	})
+
+
+func _on_launch_next_chapter(planet_id: String) -> void:
+	GameState.select_chapter_launch(planet_id, GameState.LaunchMode.PLAY_CHAPTER)
+	_launch_current_state()
+
+
 func _on_stage_cleared(planet_id: String, _score: int, has_next: bool) -> void:
 	if not has_next:
 		hud.set_gameplay_pausable(false)
 		hud.set_hud_visible(false)
 		hud.hide_cinema_overlay()
-		if GameState.is_act_one(planet_id):
+		if planet_id == "earth_gale":
+			hud.show_act_two_unlocked()
+		elif GameState.is_act_one(planet_id):
 			hud.show_act_one_complete()
 		else:
 			hud.show_act_three_complete()
@@ -100,6 +120,7 @@ func _return_to_title() -> void:
 	hud.hide_cinema_overlay()
 	hud.hide_defeat()
 	hud.hide_act_one_complete()
+	hud.hide_act_two_unlocked()
 	hud.hide_act_three_complete()
 	stage.start_title_backdrop()
 	title_screen.show_landing()
@@ -112,5 +133,6 @@ func _open_chapters_from_hud() -> void:
 	hud.hide_cinema_overlay()
 	hud.hide_defeat()
 	hud.hide_act_one_complete()
+	hud.hide_act_two_unlocked()
 	stage.start_title_backdrop()
 	title_screen.open_chapters()

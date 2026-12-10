@@ -8,6 +8,7 @@ signal ghost_arc_toggled(enabled: bool)
 signal audio_muted_changed(muted: bool)
 signal debug_unlock_changed(unlocked: bool)
 signal suit_state_changed(state: int)
+signal act_two_unlocked_changed(unlocked: bool)
 
 const SAVE_PATH := "user://save.json"
 const BIRD_MASS_KG := 10.0
@@ -17,6 +18,7 @@ enum LaunchMode {
 	PLAY_CHAPTER,
 	CINEMA_REENTRY,
 	BOSS_ENCOUNTER,
+	CINEMA_IASA_SEQUENCE,
 }
 
 enum SuitState {
@@ -31,6 +33,7 @@ var story_furthest_chapter: int = 1
 var completed_planets: Dictionary = {}
 var unlocked_logbook: Dictionary = {}
 var best_scores: Dictionary = {}
+var act_two_unlocked: bool = false
 
 # Hidden debug toggle (F12): never saved, never active by default.
 var debug_unlock_all: bool = false
@@ -61,7 +64,20 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func is_planet_unlocked(planet_id: String) -> bool:
-	return planet_id == "earth" or debug_unlock_all
+	if planet_id in ["earth", "earth_gale"]:
+		return true
+	if planet_id in ["moon", "mars", "venus"]:
+		return act_two_unlocked or debug_unlock_all
+	return debug_unlock_all
+
+
+func unlock_act_two() -> void:
+	act_two_unlocked = true
+	suit_state = SuitState.IASA_SUITED
+	save_game()
+	act_two_unlocked_changed.emit(true)
+	suit_state_changed.emit(suit_state)
+	state_changed.emit()
 
 
 func is_act_one(planet_id: String = "") -> bool:
@@ -194,6 +210,7 @@ func save_game() -> void:
 		"completed_planets": completed_planets,
 		"unlocked_logbook": unlocked_logbook,
 		"best_scores": best_scores,
+		"act_two_unlocked": act_two_unlocked,
 		"ghost_arc_enabled": ghost_arc_enabled,
 		"audio_muted": audio_muted,
 	}
@@ -220,6 +237,7 @@ func load_save() -> void:
 		unlocked_logbook = parsed["unlocked_logbook"]
 	if parsed.get("best_scores") is Dictionary:
 		best_scores = parsed["best_scores"]
+	act_two_unlocked = bool(parsed.get("act_two_unlocked", false))
 	ghost_arc_enabled = bool(parsed.get("ghost_arc_enabled", true))
 	audio_muted = bool(parsed.get("audio_muted", false))
 	AudioServer.set_bus_mute(0, audio_muted)

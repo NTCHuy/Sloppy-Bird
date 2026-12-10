@@ -13,17 +13,8 @@ const ACTS: Array[Dictionary] = [
 		"status": "playable",
 		"badge": "ACT I",
 		"accent_color": Color(0.32, 0.82, 0.72),
-		"chapters": ["earth"],
-		"locked_chapters": [
-			{
-				"chapter": 2,
-				"id": "earth_gale",
-				"name": "Stratospheric Gale",
-				"subtitle": "IASA Wind Tunnel",
-				"badge": "COMING SOON",
-			},
-		],
-		"teaser_log": "Coastal updrafts and pure avian instinct.",
+		"chapters": ["earth", "earth_gale"],
+		"teaser_log": "Coastal updrafts, storm squalls, and the IASA discovery.",
 	},
 	{
 		"id": "act_2",

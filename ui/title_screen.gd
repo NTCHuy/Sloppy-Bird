@@ -26,6 +26,7 @@ var _logbook_list: VBoxContainer
 func _ready() -> void:
 	_build_ui()
 	GameState.debug_unlock_changed.connect(_on_debug_unlock_changed)
+	GameState.act_two_unlocked_changed.connect(_on_debug_unlock_changed)
 	refresh()
 
 
@@ -132,7 +133,8 @@ func _rebuild_chapters() -> void:
 		var status := str(act.get("status", "coming_soon"))
 		var accent: Color = act.get("accent_color", Color.WHITE)
 		var is_deep_coming := (status == "coming_soon")
-		var act_unlocked := (status == "playable") or (status == "locked_preview" and GameState.debug_unlock_all)
+		var act_id := str(act.get("id", ""))
+		var act_unlocked := (status == "playable") or (act_id == "act_2" and GameState.act_two_unlocked) or (status == "locked_preview" and GameState.debug_unlock_all)
 
 		var act_hdr := HBoxContainer.new()
 		act_hdr.add_theme_constant_override("separation", 10)
@@ -216,18 +218,25 @@ func _add_playable_chapter_card(pid: String, p: Dictionary) -> void:
 	hb.add_child(play_btn)
 
 	if GameState.debug_unlock_all:
-		if pid != "earth" and pid != "moon":
+		if pid == "earth_gale":
+			var cut_btn := _make_pill_btn("Cutscene")
+			cut_btn.pressed.connect(func():
+				chapter_launch_requested.emit(pid, GameState.LaunchMode.CINEMA_IASA_SEQUENCE)
+			)
+			hb.add_child(cut_btn)
+		elif pid != "earth" and pid != "moon":
 			var reentry_btn := _make_pill_btn("Re-Entry")
 			reentry_btn.pressed.connect(func():
 				chapter_launch_requested.emit(pid, GameState.LaunchMode.CINEMA_REENTRY)
 			)
 			hb.add_child(reentry_btn)
-		var boss_lbl := "Boss" if bool(p.get("has_boss", false)) else "Finale"
-		var boss_btn := _make_pill_btn(boss_lbl)
-		boss_btn.pressed.connect(func():
-			chapter_launch_requested.emit(pid, GameState.LaunchMode.BOSS_ENCOUNTER)
-		)
-		hb.add_child(boss_btn)
+		if pid != "earth_gale":
+			var boss_lbl := "Boss" if bool(p.get("has_boss", false)) else "Finale"
+			var boss_btn := _make_pill_btn(boss_lbl)
+			boss_btn.pressed.connect(func():
+				chapter_launch_requested.emit(pid, GameState.LaunchMode.BOSS_ENCOUNTER)
+			)
+			hb.add_child(boss_btn)
 
 
 func _add_locked_chapter_card(title_txt: String, sub_txt: String, accent: Color) -> void:
