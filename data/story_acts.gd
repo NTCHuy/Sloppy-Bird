@@ -102,3 +102,15 @@ static func get_act_for_planet(planet_id: String) -> Dictionary:
 		if chs.has(planet_id):
 			return act
 	return ACTS[0]
+
+
+static func get_act_by_id(act_id: String) -> Dictionary:
+	for act in ACTS:
+		if str(act.get("id", "")) == act_id:
+			return act
+	return ACTS[0]
+
+
+static func get_act_by_number(act_num: int) -> Dictionary:
+	var id_map := {1: "act_1", 2: "act_2", 3: "act_3", 4: "act_4", 5: "act_5"}
+	return get_act_by_id(str(id_map.get(act_num, "act_1")))

@@ -9,6 +9,7 @@ signal cutscene_caption_updated(caption: String, subtitle: String)
 signal skip_progress_changed(progress: float)
 signal cutscene_finished(kind: String)
 signal visor_hud_boot_triggered
+signal act_title_card_requested(roman: String, title: String)
 
 enum Mode {
 	TITLE_ORBIT,
@@ -18,6 +19,7 @@ enum Mode {
 	LUNAR_RETRO_DESCENT,
 	ORBITAL_ESCAPE,
 	INTERPLANETARY_TRANSIT,
+	INTER_ACT_TRANSIT,
 	REENTRY_BURN,
 	BOSS_INTRO,
 	BOSS_DEFEAT,
@@ -96,6 +98,8 @@ func enter_gameplay_lock() -> void:
 	if bird:
 		bird.set_reentry_burn(0.0)
 		bird.set_orbital_boost(false)
+		bird.set_vacuum_trail_mode(false)
+		bird.apply_suit_state(GameState.get_suit_state_for_planet(str(bird.planet.get("id", "earth"))))
 		bird.set_cinematic_mode(false)
 	AudioDirector.set_reentry_intensity(0.0)
 
@@ -209,6 +213,8 @@ func play_orbital_escape(planet: Dictionary) -> void:
 	if bird:
 		bird.set_cinematic_mode(true)
 		if not is_act1:
+			bird.apply_suit_state(GameState.SuitState.ARMORED_EVA)
+			bird.set_vacuum_trail_mode(true)
 			bird.set_orbital_boost(true)
 		bird.set_reentry_burn(0.0)
 	if is_act1:
@@ -234,6 +240,8 @@ func play_interplanetary_transit(next_planet: Dictionary) -> void:
 	_skip_hold = 0.0
 	if bird:
 		bird.set_cinematic_mode(true)
+		bird.apply_suit_state(GameState.SuitState.ARMORED_EVA)
+		bird.set_vacuum_trail_mode(true)
 		bird.global_position = Vector3(-6.0, 2.8, 0.0)
 		bird.set_orbital_boost(true)
 		bird.set_reentry_burn(0.0)
@@ -249,6 +257,30 @@ func play_interplanetary_transit(next_planet: Dictionary) -> void:
 			str(next_planet.get("name", "")).to_upper(), g, w, p_txt,
 		],
 		true
+	)
+
+
+func play_inter_act_transit(act_info: Dictionary, _dest_planet: Dictionary) -> void:
+	_begin_camera_transition(0.85)
+	mode = Mode.INTER_ACT_TRANSIT
+	_kind_name = "inter_act_transit"
+	_elapsed = 0.0
+	_duration = 5.6
+	_skippable = true
+	_skip_hold = 0.0
+	if bird:
+		bird.set_cinematic_mode(true)
+		bird.apply_suit_state(GameState.SuitState.ARMORED_EVA)
+		bird.set_vacuum_trail_mode(true)
+		bird.global_position = Vector3(-9.0, 1.2, 0.0)
+		bird.rotation = Vector3.ZERO
+		bird.set_orbital_boost(true)
+		bird.set_reentry_burn(0.0)
+	AudioDirector.play_orbital_ignition()
+	cutscene_started.emit(_kind_name, "", "", true)
+	act_title_card_requested.emit(
+		str(act_info.get("roman", "ACT II")),
+		str(act_info.get("title", "CRADLE OF GRAVITY")).to_upper()
 	)
 
 
@@ -419,6 +451,8 @@ func _process(delta: float) -> void:
 			_process_orbital_escape(delta)
 		Mode.INTERPLANETARY_TRANSIT:
 			_process_transit(delta)
+		Mode.INTER_ACT_TRANSIT:
+			_process_inter_act_transit(delta)
 		Mode.REENTRY_BURN:
 			_process_reentry()
 		Mode.BOSS_INTRO:
@@ -521,6 +555,21 @@ func _process_transit(delta: float) -> void:
 		bird.global_position + Vector3(-4.2, 1.8, 7.6),
 		bird.global_position + Vector3(6.0, -1.4, -5.0),
 		50.0
+	)
+	if t >= 1.0:
+		_finish_current_cutscene()
+
+
+func _process_inter_act_transit(delta: float) -> void:
+	var t := clampf(_elapsed / _duration, 0.0, 1.0)
+	var k := _ease_in_out_cubic(t)
+	bird.global_position += Vector3(3.8 * delta, sin(t * PI) * 0.35 * delta, 0.0)
+	bird.rotation = Vector3(sin(t * TAU) * 0.08, 0.0, 0.04)
+	var cam_offset := Vector3(lerpf(-5.6, -4.4, k), lerpf(1.6, 1.2, k), lerpf(8.8, 7.2, k))
+	_apply_camera_pose(
+		bird.global_position + cam_offset,
+		bird.global_position + Vector3(14.0, -1.8, -16.0),
+		lerpf(52.0, 48.0, k)
 	)
 	if t >= 1.0:
 		_finish_current_cutscene()
@@ -839,6 +888,8 @@ func _finish_current_cutscene() -> void:
 		bird.clear_cutscene_pose()
 		bird.set_reentry_burn(0.0)
 		bird.set_orbital_boost(false)
+		bird.set_vacuum_trail_mode(false)
+		bird.apply_suit_state(GameState.get_suit_state_for_planet(str(bird.planet.get("id", "earth"))))
 		if finished_kind in ["iasa_climax", "iasa_suiting_up"]:
 			bird.apply_suit_state(GameState.SuitState.IASA_SUITED)
 			if is_instance_valid(_feather_smudge):

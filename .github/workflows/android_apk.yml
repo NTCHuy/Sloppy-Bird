@@ -1,4 +1,4 @@
-name: Build Android Debug APK
+name: Build Android APKs (Normal + Debug)
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-android-apk:
+  build-android-apks:
     runs-on: ubuntu-latest
     env:
       GODOT_VERSION: "4.3"
@@ -34,7 +34,7 @@ jobs:
           mv /tmp/godot_tpl/templates/* "$HOME/.local/share/godot/export_templates/4.3.stable/"
           rm -rf /tmp/godot.zip /tmp/godot_bin /tmp/templates.tpz /tmp/godot_tpl
 
-      - name: Configure Android debug keystore & Godot editor settings
+      - name: Configure Android keystores & Godot editor settings
         run: |
           mkdir -p "$HOME/.android"
           if [ ! -f "$HOME/.android/debug.keystore" ]; then
@@ -43,6 +43,15 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
+          if [ ! -f "$HOME/.android/release.keystore" ]; then
+            keytool -genkey -v -keystore "$HOME/.android/release.keystore" \
+              -storepass androidrelease -alias sloppybirdrelease -keypass androidrelease \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Sloppy Bird,O=ntchuy,C=US"
+          fi
+          sed -i "s|keystore/release=\"\"|keystore/release=\"$HOME/.android/release.keystore\"|" export_presets.cfg
+          sed -i "s|keystore/release_user=\"\"|keystore/release_user=\"sloppybirdrelease\"|" export_presets.cfg
+          sed -i "s|keystore/release_password=\"\"|keystore/release_password=\"androidrelease\"|" export_presets.cfg
           cat > "$HOME/.config/godot/editor_settings-4.3.tres" <<EOF
           [gd_resource type="EditorSettings" format=3]
 
@@ -61,14 +70,26 @@ jobs:
         run: |
           "$HOME/.local/bin/godot" --headless --path . --check-only --quit
 
-      - name: Export Android Debug APK (arm64-v8a)
+      - name: Export Android Normal APK (Release, arm64-v8a)
         run: |
           mkdir -p build
-          "$HOME/.local/bin/godot" --headless --export-debug "Android" build/SloppyBird-debug.apk
+          "$HOME/.local/bin/godot" --headless --export-release "Android Normal" build/sloppy-bird-normal.apk
+
+      - name: Export Android Debug APK (Debug, arm64-v8a)
+        run: |
+          mkdir -p build
+          "$HOME/.local/bin/godot" --headless --export-debug "Android Debug" build/sloppy-bird-debug.apk
+
+      - name: Upload Android Normal APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sloppy-bird-normal-apk
+          path: build/sloppy-bird-normal.apk
+          if-no-files-found: error
 
       - name: Upload Android Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: sloppy-bird-android-debug-apk
-          path: build/SloppyBird-debug.apk
+          name: sloppy-bird-debug-apk
+          path: build/sloppy-bird-debug.apk
           if-no-files-found: error

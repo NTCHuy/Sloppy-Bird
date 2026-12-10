@@ -3,6 +3,7 @@ extends Node
 ## and Title / Chapter Select into a seamless single-scene flow.
 
 const SettingsModalScript = preload("res://ui/settings_modal.gd")
+const DebugOverlayScript = preload("res://ui/debug_overlay.gd")
 
 @onready var stage: PlanetStage = $PlanetStage
 @onready var hud: GameHUD = $HUD
@@ -29,6 +30,14 @@ func _ready() -> void:
 	stage.cinema.skip_progress_changed.connect(hud.update_skip_progress)
 	stage.cinema.cutscene_finished.connect(_on_cutscene_finished)
 	stage.cinema.visor_hud_boot_triggered.connect(_on_visor_hud_boot_triggered)
+	stage.cinema.act_title_card_requested.connect(hud.play_act_title_card)
+
+	if OS.has_feature("debug"):
+		var dbg: Node = DebugOverlayScript.new()
+		add_child(dbg)
+		dbg.skip_to_boss_requested.connect(stage.debug_skip_to_boss)
+		dbg.skip_chapter_requested.connect(stage.debug_skip_chapter)
+		dbg.jump_to_act_requested.connect(_on_debug_jump_to_act)
 
 	hud.retry_requested.connect(_on_retry)
 	hud.return_to_title_requested.connect(_return_to_title)
@@ -75,6 +84,7 @@ func _on_cutscene_started(_kind: String, caption: String, subtitle: String, skip
 
 func _on_cutscene_finished(kind: String) -> void:
 	hud.hide_cinema_overlay()
+	hud.hide_act_title_card()
 	if kind in ["prologue", "stage_intro", "lunar_retro_descent", "reentry_burn", "boss_intro"]:
 		hud.set_gameplay_pausable(true)
 		hud.set_hud_visible(true)
@@ -98,7 +108,49 @@ func _on_visor_hud_boot_triggered() -> void:
 
 func _on_launch_next_chapter(planet_id: String) -> void:
 	GameState.select_chapter_launch(planet_id, GameState.LaunchMode.PLAY_CHAPTER)
-	_launch_current_state()
+	if planet_id == "moon":
+		title_screen.visible = false
+		hud.hide_defeat()
+		hud.hide_act_one_complete()
+		hud.hide_act_two_unlocked()
+		hud.hide_act_two_complete()
+		hud.hide_act_three_complete()
+		hud.set_act_one_mode(false)
+		hud.set_gameplay_pausable(false)
+		hud.set_hud_visible(false)
+		stage.launch_inter_act_transition("moon")
+	else:
+		_launch_current_state()
+
+
+func _on_debug_jump_to_act(act_num: int) -> void:
+	if not OS.has_feature("debug"):
+		return
+	get_tree().paused = false
+	title_screen.visible = false
+	hud.hide_defeat()
+	hud.hide_act_one_complete()
+	hud.hide_act_two_unlocked()
+	hud.hide_act_two_complete()
+	hud.hide_act_three_complete()
+	hud.hide_act_title_card()
+	if act_num <= 1:
+		GameState.select_chapter_launch("earth", GameState.LaunchMode.PLAY_CHAPTER)
+		_launch_current_state()
+	elif act_num == 2:
+		GameState.unlock_act_two()
+		GameState.select_chapter_launch("moon", GameState.LaunchMode.PLAY_CHAPTER)
+		hud.set_act_one_mode(false)
+		hud.set_gameplay_pausable(false)
+		hud.set_hud_visible(false)
+		stage.launch_inter_act_transition("moon")
+	else:
+		GameState.debug_unlock_all = true
+		GameState.select_chapter_launch("jupiter", GameState.LaunchMode.PLAY_CHAPTER)
+		hud.set_act_one_mode(false)
+		hud.set_gameplay_pausable(false)
+		hud.set_hud_visible(false)
+		stage.launch_inter_act_transition("jupiter")
 
 
 func _on_stage_cleared(planet_id: String, _score: int, has_next: bool) -> void:
@@ -127,6 +179,7 @@ func _return_to_title() -> void:
 	hud.set_gameplay_pausable(false)
 	hud.set_hud_visible(false)
 	hud.hide_cinema_overlay()
+	hud.hide_act_title_card()
 	hud.hide_defeat()
 	hud.hide_act_one_complete()
 	hud.hide_act_two_unlocked()
@@ -141,6 +194,7 @@ func _open_chapters_from_hud() -> void:
 	hud.set_gameplay_pausable(false)
 	hud.set_hud_visible(false)
 	hud.hide_cinema_overlay()
+	hud.hide_act_title_card()
 	hud.hide_defeat()
 	hud.hide_act_one_complete()
 	hud.hide_act_two_unlocked()

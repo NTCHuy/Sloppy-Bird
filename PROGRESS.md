@@ -24,7 +24,7 @@
 
 - **Cloud Android APK Pipeline**
   - `export_presets.cfg` configured for `arm64-v8a` (`Vulkan Mobile`).
-  - `.github/workflows/android_apk.yml` pre-imports assets, runs `--check-only`, exports `build/SloppyBird-debug.apk`, and uploads it as a GitHub Actions artifact on push to `main`.
+  - **Dual-APK Cloud CI (`.github/workflows/android_apk.yml`, `export_presets.cfg`)**: Configured side-by-side `Android Normal` (`com.ntchuy.sloppybird`, release) and `Android Debug` (`com.ntchuy.sloppybird.debug`, debug) `arm64-v8a` presets and CI artifact uploads.
 
 - **Act II — Cradle of Gravity (Playable)**
   - **Diegetic IASA Visor HUD (`ui/hud.gd`) & Ghost Trajectory Arc (`scenes/world/planet_stage.gd`)**: Active from Chapter 3 onward with `IASA_SUITED` gear (gold-foil poncho, curved visor, RCS thruster pack), displaying Planet Name, Gravity ($g$), Weight (`10 kg` bird), Pressure (`atm`), dynamic Heat bar (cyan → amber → crimson), and a ~`0.43s` 12-dot predictive Ghost Trajectory Arc.
@@ -35,6 +35,7 @@
   - **JARVIS / Iron Man Curved Holographic Visor (`ui/hud.gd`, `shaders/visor_vignette.gdshader`)**: Replaced opaque corner HUD boxes with a peripheral curved holographic frame, heat-reactive cyan-to-amber vignette, damped-spring focal-zone curved Thermal/Hull arcs behind the bird (`g | WT | atm`), target-lock brackets, and 0.8s boss projectile telegraph lines.
   - **Mars & Venus Boss Rebalance (`scenes/world/boss_entity.gd`)**: Anchored Dust Devil Colossus and Sulfuric Super-Cell at ~82%–85% viewport width, reduced projectile speeds by ~45%, capped concurrent hazards to 1–2 with wide vertical dodge gaps, and added 0.8s visual wind-up telegraphs.
   - **Mobile Performance Optimization (`planet_stage.gd`, `sloppy_bird.gd`, `settings_manager.gd`)**: Replaced per-frame ribbon/ghost mesh rebuilds with pooled `MultiMeshInstance3D` draw calls, cached shared Act II obstacle and boss meshes/materials, disabled real-time directional shadows on Low/Medium presets and mobile, removed redundant Act II full-screen alpha overdraw, and capped `GPUParticles3D` counts.
+  - **Fluid Aerodynamic Wakes, `ARMORED_EVA` Suit & Inter-Act Space Transitions**: Dual density-scaled wingtip vortex wake ribbons (`sloppy_bird.gd`) in atmospheres + inertial RCS/ion plumes in vacuum, thin brushed-metal & gold-alloy `ARMORED_EVA` armor plates, ~5.6s 3D deep-space inter-act transitions with fading Act typography (`cinema_director.gd`, `hud.gd`), rebalanced ~12–15s Venus thermal buildup, 14–16 obstacle normal pacing, and a release-stripped `DebugOverlay` (`ui/debug_overlay.gd`).
 
 ## Upcoming Roadmap
 

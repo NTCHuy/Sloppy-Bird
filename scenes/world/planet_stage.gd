@@ -13,6 +13,7 @@ signal score_changed(score: int)
 signal visor_overlay_updated(data: Dictionary)
 
 const PlanetsData = preload("res://data/planets.gd")
+const StoryActsData = preload("res://data/story_acts.gd")
 const PLANET_SHADER = preload("res://shaders/stylized_planet.gdshader")
 const ATMO_SHADER = preload("res://shaders/atmosphere.gdshader")
 const BIRD_SCENE = preload("res://scenes/bird/sloppy_bird.tscn")
@@ -197,6 +198,76 @@ func retry_current_stage(from_boss_checkpoint: bool) -> void:
 		launch_planet(current_planet_id, GameState.LaunchMode.BOSS_ENCOUNTER)
 	else:
 		launch_planet(current_planet_id, GameState.LaunchMode.PLAY_CHAPTER)
+
+
+func launch_inter_act_transition(dest_planet_id: String) -> void:
+	current_planet_id = dest_planet_id
+	current_planet = PlanetsData.get_planet(dest_planet_id)
+	is_running_stage = false
+	in_boss_phase = false
+	_finale_spawned = false
+	_clear_dynamic_objects()
+	boss.visible = false
+	cinema.hide_iasa_facility()
+
+	apply_planet_environment(dest_planet_id)
+	# Deep space transit: hide surface vistas, enable starfield, illuminate distant destination planet
+	if _lunar_vista:
+		_lunar_vista.visible = false
+	if _mars_vista:
+		_mars_vista.visible = false
+	if _venus_vista:
+		_venus_vista.visible = false
+	if _mars_dust_particles:
+		_mars_dust_particles.emitting = false
+	if _venus_haze_particles:
+		_venus_haze_particles.emitting = false
+	if _distant_earth:
+		_distant_earth.visible = (dest_planet_id == "moon")
+	if _lunar_launchpad:
+		_lunar_launchpad.visible = false
+	if world_env and world_env.environment and world_env.environment.sky and world_env.environment.sky.sky_material is ShaderMaterial:
+		(world_env.environment.sky.sky_material as ShaderMaterial).set_shader_parameter("starfield_strength", 1.0)
+	if _planet_mesh and _atmo_mesh:
+		_planet_mesh.visible = true
+		_planet_mesh.scale = Vector3.ONE * 0.36
+		_planet_mesh.position = Vector3(26.0, -3.5, -44.0)
+		_atmo_mesh.visible = true
+		_atmo_mesh.scale = Vector3.ONE * 0.36
+		_atmo_mesh.position = _planet_mesh.position
+
+	bird.configure_for_planet(current_planet, GameState.get_suit_tier_for_planet(dest_planet_id))
+	GameState.unlock_logbook(dest_planet_id)
+	AudioDirector.set_planet_soundscape(dest_planet_id)
+	cinema.play_inter_act_transit(StoryActsData.get_act_for_planet(dest_planet_id), current_planet)
+
+
+func debug_skip_to_boss() -> void:
+	if not OS.has_feature("debug"):
+		return
+	if not is_running_stage or in_boss_phase:
+		return
+	_clear_obstacles_only()
+	_finale_spawned = true
+	if bool(current_planet.get("has_boss", false)):
+		_begin_boss_encounter()
+	elif str(current_planet.get("finale_type", "")) == "iasa_window_slam":
+		_start_iasa_window_slam_sequence(Vector3(bird.global_position.x + 11.5, 0.0, 0.0))
+	else:
+		_spawn_set_piece_finale(bird.global_position.x + 10.0)
+
+
+func debug_skip_chapter() -> void:
+	if not OS.has_feature("debug"):
+		return
+	is_running_stage = false
+	in_boss_phase = false
+	boss.visible = false
+	_clear_dynamic_objects()
+	if str(current_planet.get("finale_type", "")) == "iasa_window_slam":
+		_start_iasa_window_slam_sequence(Vector3(bird.global_position.x + 11.5, 0.0, 0.0))
+	else:
+		cinema.play_orbital_escape(current_planet)
 
 
 func apply_planet_environment(planet_id: String) -> void:
@@ -480,15 +551,26 @@ func _on_cutscene_finished(kind: String) -> void:
 			stage_cleared.emit("earth_gale", score, false)
 		"orbital_escape":
 			GameState.mark_planet_completed(current_planet_id, score)
+			var cur_act := int(current_planet.get("act", 1))
 			var next_id := PlanetsData.get_next_planet_id(current_planet_id)
 			if next_id != "" and GameState.is_planet_unlocked(next_id):
 				var next_p := PlanetsData.get_planet(next_id)
-				apply_planet_environment(next_id)
-				bird.configure_for_planet(next_p, GameState.get_suit_tier_for_planet(next_id))
-				AudioDirector.set_planet_soundscape(next_id)
-				cinema.play_interplanetary_transit(next_p)
+				var next_act := int(next_p.get("act", 1))
+				if next_act > cur_act:
+					launch_inter_act_transition(next_id)
+				else:
+					apply_planet_environment(next_id)
+					bird.configure_for_planet(next_p, GameState.get_suit_tier_for_planet(next_id))
+					AudioDirector.set_planet_soundscape(next_id)
+					cinema.play_interplanetary_transit(next_p)
 			else:
 				stage_cleared.emit(current_planet_id, score, false)
+		"inter_act_transit":
+			if _planet_mesh:
+				_planet_mesh.scale = Vector3.ONE
+			if _atmo_mesh:
+				_atmo_mesh.scale = Vector3.ONE
+			launch_planet(current_planet_id, GameState.LaunchMode.CINEMA_REENTRY)
 		"interplanetary_transit":
 			launch_planet(current_planet_id, GameState.LaunchMode.CINEMA_REENTRY)
 
@@ -2054,9 +2136,9 @@ func _update_ghost_trajectory_arc() -> void:
 			_ghost_mm.set_instance_color(i, Color(0.52, 0.96, 1.0, 0.0))
 		else:
 			var t := float(i) / float(GHOST_DOT_COUNT - 1)
-			var sc := lerpf(1.0, 0.40, t)
+			var sc := lerpf(0.72, 0.28, t)
 			_ghost_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3(sc, sc, sc)), pts[i]))
-			_ghost_mm.set_instance_color(i, Color(0.52, 0.96, 1.0, lerpf(0.76, 0.14, t)))
+			_ghost_mm.set_instance_color(i, Color(0.52, 0.96, 1.0, lerpf(0.24, 0.04, t)))
 
 
 func _set_ghost_arc_visible(vis: bool) -> void:

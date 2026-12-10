@@ -220,6 +220,10 @@ var _act_one_complete_overlay: Control
 var _act_two_unlocked_overlay: Control
 var _act_two_complete_overlay: Control
 var _act_complete_overlay: Control
+var _act_title_overlay: Control
+var _act_roman_lbl: Label
+var _act_title_lbl: Label
+var _act_title_tween: Tween
 var _top_right_pause_overlay: Control
 var _fps_badge: PanelContainer
 var _fps_label: Label
@@ -239,6 +243,7 @@ func _ready() -> void:
 	_act_two_unlocked_overlay.visible = false
 	_act_two_complete_overlay.visible = false
 	_act_complete_overlay.visible = false
+	_act_title_overlay.visible = false
 	_top_right_pause_overlay.visible = false
 	SettingsManager.settings_changed.connect(_on_settings_changed)
 	_on_settings_changed()
@@ -471,6 +476,29 @@ func hide_act_three_complete() -> void:
 	_act_complete_overlay.visible = false
 
 
+func play_act_title_card(roman: String, title: String) -> void:
+	if _act_title_overlay == null:
+		return
+	if _act_title_tween and _act_title_tween.is_valid():
+		_act_title_tween.kill()
+	_act_roman_lbl.text = roman
+	_act_title_lbl.text = title
+	_act_title_overlay.visible = true
+	_act_title_overlay.modulate.a = 0.0
+	_act_title_tween = create_tween()
+	_act_title_tween.tween_property(_act_title_overlay, "modulate:a", 1.0, 1.8).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_act_title_tween.tween_interval(2.0)
+	_act_title_tween.tween_property(_act_title_overlay, "modulate:a", 0.0, 1.2).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_act_title_tween.tween_callback(func(): _act_title_overlay.visible = false)
+
+
+func hide_act_title_card() -> void:
+	if _act_title_tween and _act_title_tween.is_valid():
+		_act_title_tween.kill()
+	if _act_title_overlay:
+		_act_title_overlay.visible = false
+
+
 func toggle_pause() -> void:
 	var paused := not get_tree().paused
 	get_tree().paused = paused
@@ -577,6 +605,31 @@ func _build_ui() -> void:
 	_moon_hints.add_child(right_hint)
 
 	# 2. Cinema Caption & Hold-to-Skip Overlay (Act II+ only)
+	_act_title_overlay = CenterContainer.new()
+	_act_title_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_act_title_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_act_title_overlay.visible = false
+	add_child(_act_title_overlay)
+
+	var act_title_vb := VBoxContainer.new()
+	act_title_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	act_title_vb.add_theme_constant_override("separation", 6)
+	_act_title_overlay.add_child(act_title_vb)
+
+	_act_roman_lbl = Label.new()
+	_act_roman_lbl.text = "ACT II"
+	_act_roman_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_act_roman_lbl.add_theme_font_size_override("font_size", 22)
+	_act_roman_lbl.add_theme_color_override("font_color", Color(0.48, 0.91, 1.0))
+	act_title_vb.add_child(_act_roman_lbl)
+
+	_act_title_lbl = Label.new()
+	_act_title_lbl.text = "CRADLE OF GRAVITY"
+	_act_title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_act_title_lbl.add_theme_font_size_override("font_size", 42)
+	_act_title_lbl.add_theme_color_override("font_color", Color(0.98, 0.97, 0.92))
+	act_title_vb.add_child(_act_title_lbl)
+
 	_cinema_overlay = MarginContainer.new()
 	_cinema_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_cinema_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE

@@ -43,11 +43,17 @@ var _squish_amount: float = 0.0
 var _wing_splay_override: float = -1.0
 var _peck_tilt: float = 0.0
 
-# Continuous Ribbon Trail (pooled MultiMeshInstance3D — zero per-frame allocations)
-const RIBBON_POINTS := 16
-var _ribbon_points: Array[Vector3] = []
-var _ribbon_mm_inst: MultiMeshInstance3D
-var _ribbon_mm: MultiMesh
+# Physically Accurate Dual Wingtip Vortex Wake (atmospheres) + Vacuum Plumes
+const WAKE_SAMPLES := 16
+var _left_wake: Array[Dictionary] = []
+var _right_wake: Array[Dictionary] = []
+var _left_wake_mm_inst: MultiMeshInstance3D
+var _left_wake_mm: MultiMesh
+var _right_wake_mm_inst: MultiMeshInstance3D
+var _right_wake_mm: MultiMesh
+var _wake_emit_accum: float = 0.0
+var _wake_downwash: float = 0.0
+var _in_vacuum_override: bool = false
 var _last_powerup_sig: String = ""
 
 # Procedural flat-vector rig references
@@ -55,6 +61,9 @@ var _rig_root: Node3D
 var _left_wing_pivot: Node3D
 var _right_wing_pivot: Node3D
 var _suit_root: Node3D
+var _eva_armor_root: Node3D
+var _left_wing_guard: MeshInstance3D
+var _right_wing_guard: MeshInstance3D
 var _visor_mesh: MeshInstance3D
 var _poncho_mesh: MeshInstance3D
 var _thruster_pack: Node3D
@@ -110,7 +119,8 @@ func configure_for_planet(planet_data: Dictionary, _suit_tier: int = 0) -> void:
 
 func apply_suit_state(state: int) -> void:
 	_suit_state = state
-	var is_suited := (state == GameState.SuitState.IASA_SUITED)
+	var is_suited := (state != GameState.SuitState.BARE)
+	var is_eva := (state == GameState.SuitState.ARMORED_EVA)
 	if _suit_root:
 		_suit_root.visible = is_suited
 	if _poncho_mesh:
@@ -119,6 +129,12 @@ func apply_suit_state(state: int) -> void:
 		_thruster_pack.visible = is_suited
 	if _visor_mesh:
 		_visor_mesh.visible = is_suited
+	if _eva_armor_root:
+		_eva_armor_root.visible = is_eva
+	if _left_wing_guard:
+		_left_wing_guard.visible = is_eva
+	if _right_wing_guard:
+		_right_wing_guard.visible = is_eva
 	if not is_suited:
 		clear_cutscene_pose()
 		if _shield_bubble:
@@ -132,6 +148,15 @@ func apply_suit_state(state: int) -> void:
 	else:
 		if _plasma_shell:
 			_plasma_shell.visible = true
+
+
+func set_vacuum_trail_mode(in_vacuum: bool) -> void:
+	_in_vacuum_override = in_vacuum
+	if in_vacuum:
+		if _left_wake_mm_inst:
+			_left_wake_mm_inst.visible = false
+		if _right_wake_mm_inst:
+			_right_wake_mm_inst.visible = false
 
 
 func set_iasa_piece_visibility(poncho: bool, pack: bool, visor: bool) -> void:
@@ -211,9 +236,10 @@ func trigger_flap_or_rcs_up() -> void:
 		var rho0 := maxf(float(planet.get("base_density_kg_m3", 1.0)), 0.001)
 		var density_factor := clampf(0.88 + 0.14 * (rho / rho0), 0.82, 1.10)
 		velocity.y = impulse * density_factor
-		var target_vx := float(planet.get("cruise_speed", 7.8)) * (1.28 if ion_boost_timer > 0.0 else 1.0)
+		var target_vx := float(planet.get("cruise_speed", 7.8)) * (1.28 if ion_boost_timer > 0.0 else 1.0) * GameState.get_effective_pace_multiplier()
 		velocity.x = lerpf(velocity.x, target_vx, 0.35)
 		_flap_anim = 1.0
+		_wake_downwash = 1.0
 		AudioDirector.play_flap(clampf(1.18 - float(planet.get("gravity_m_s2", 9.81)) * 0.015, 0.72, 1.25))
 		rcs_or_flap_triggered.emit(false)
 
@@ -288,7 +314,8 @@ func predict_trajectory_points(num_steps: int = 18, step_dt: float = 0.055) -> P
 	var g_world := float(planet.get("gravity_m_s2", 9.81)) * PlanetsData.WORLD_GRAVITY_SCALE
 	var is_airless := bool(planet.get("airless", false))
 	var max_fall := float(planet.get("max_fall_speed", 11.2))
-	var cruise := float(planet.get("cruise_speed", 7.8)) * (1.28 if ion_boost_timer > 0.0 else 1.0)
+	var pace := GameState.get_effective_pace_multiplier()
+	var cruise := float(planet.get("cruise_speed", 7.8)) * (1.28 if ion_boost_timer > 0.0 else 1.0) * pace
 	var cd_mult := 0.72 if ion_boost_timer > 0.0 else 1.0
 	var wind_damp := 0.35 if gyro_timer > 0.0 else 1.0
 
@@ -336,7 +363,8 @@ func _step_planetary_physics(delta: float) -> void:
 	var g_world := g_real * PlanetsData.WORLD_GRAVITY_SCALE
 	var is_airless := bool(planet.get("airless", false))
 	var max_fall := float(planet.get("max_fall_speed", 11.2))
-	var cruise := float(planet.get("cruise_speed", 7.8)) * (1.28 if ion_boost_timer > 0.0 else 1.0)
+	var pace := GameState.get_effective_pace_multiplier()
+	var cruise := float(planet.get("cruise_speed", 7.8)) * (1.28 if ion_boost_timer > 0.0 else 1.0) * pace
 
 	velocity.y -= g_world * delta
 
@@ -369,7 +397,8 @@ func _step_planetary_physics(delta: float) -> void:
 
 	velocity.y = clampf(velocity.y, -max_fall, 15.0)
 
-	global_position.x += velocity.x * delta
+	var move_x := velocity.x * (pace if is_airless else 1.0)
+	global_position.x += move_x * delta
 	global_position.y += velocity.y * delta
 	global_position.z = 0.0
 
@@ -385,19 +414,18 @@ func _step_planetary_physics(delta: float) -> void:
 	if ambient_h <= 0.001:
 		heat_level = 0.0
 	elif str(planet.get("id", "")) == "venus":
-		# Venus: convective dive-heat buildup in steep dives & lower furnace, rapid cooling in upper clouds
-		var dive_rate := maxf(-velocity.y - 1.5, 0.0) * 0.16
-		var lower_furnace := clampf((-0.5 - global_position.y) / 4.5, 0.0, 1.0) * 0.24
-		var heat_gain := dive_rate + lower_furnace + clampf(drag_force_n / 180.0, 0.0, 0.14)
-		var upper_cool := 0.0
-		if global_position.y > 1.4:
-			upper_cool = 0.36 + clampf((global_position.y - 2.6) * 0.12, 0.0, 0.22)
-		else:
-			upper_cool = 0.08
+		# Venus (~70% reduced heat rate): ~12-15s continuous steep dive to overheat, upper clouds vent heat
+		var dive_rate := maxf(-velocity.y - 1.5, 0.0) * 0.016
+		var lower_furnace := clampf((-0.8 - global_position.y) / 4.2, 0.0, 1.0) * 0.032
+		var drag_heat := clampf(drag_force_n / 360.0, 0.0, 0.018)
+		var heat_gain := dive_rate + lower_furnace + drag_heat
+		var upper_cool := 0.055
+		if global_position.y > 1.2:
+			upper_cool = 0.24 + clampf((global_position.y - 2.4) * 0.10, 0.0, 0.14)
 		if shield_timer > 0.0:
 			heat_gain *= 0.25
-			upper_cool += 0.28
-		heat_level = clampf(heat_level + (heat_gain - upper_cool) * delta, 0.12, 1.0)
+			upper_cool += 0.25
+		heat_level = clampf(heat_level + (heat_gain - upper_cool) * delta, 0.08, 1.0)
 		if heat_level >= 0.98 and shield_timer <= 0.0:
 			if take_damage(0.6, true):
 				heat_level = 0.58
@@ -412,7 +440,7 @@ func _step_planetary_physics(delta: float) -> void:
 			if take_damage(0.6, true):
 				heat_level = 0.55
 
-	if _suit_state == GameState.SuitState.IASA_SUITED and _plasma_mat:
+	if _suit_state != GameState.SuitState.BARE and _plasma_mat:
 		var live_plasma := maxf(_reentry_heat_override, clampf((heat_level - 0.58) * 1.4, 0.0, 0.75))
 		_plasma_mat.set_shader_parameter("heat_intensity", live_plasma)
 
@@ -483,7 +511,7 @@ func _update_visual_rig(delta: float) -> void:
 
 	_rig_root.visible = (invuln_timer <= 0.0) or (int(invuln_timer * 16.0) % 2 == 0)
 
-	if _suit_state == GameState.SuitState.IASA_SUITED:
+	if _suit_state != GameState.SuitState.BARE:
 		if _shield_bubble:
 			_shield_bubble.visible = shield_timer > 0.0
 			if _shield_bubble.visible:
@@ -635,24 +663,36 @@ func _build_procedural_rig() -> void:
 	tail.material_override = mat_wing_tip
 	_rig_root.add_child(tail)
 
-	# 7. Clean Continuous Ribbon Trail (world-space MultiMeshInstance3D)
-	_ribbon_mm = MultiMesh.new()
-	_ribbon_mm.transform_format = MultiMesh.TRANSFORM_3D
-	_ribbon_mm.use_colors = true
-	_ribbon_mm.instance_count = RIBBON_POINTS
-	var rquad := QuadMesh.new()
-	rquad.size = Vector2(0.28, 0.14)
-	_ribbon_mm.mesh = rquad
-	_ribbon_mm_inst = MultiMeshInstance3D.new()
-	_ribbon_mm_inst.top_level = true
-	_ribbon_mm_inst.multimesh = _ribbon_mm
-	var rmat := StandardMaterial3D.new()
-	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	rmat.vertex_color_use_as_albedo = true
-	rmat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_ribbon_mm_inst.material_override = rmat
-	add_child(_ribbon_mm_inst)
+	# 7. Physically Accurate Dual Wingtip Vortex Wake Ribbons (pooled MultiMeshInstance3D)
+	var wake_mat := StandardMaterial3D.new()
+	wake_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	wake_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wake_mat.vertex_color_use_as_albedo = true
+	wake_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var wquad := QuadMesh.new()
+	wquad.size = Vector2(0.26, 0.085)
+
+	_left_wake_mm = MultiMesh.new()
+	_left_wake_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_left_wake_mm.use_colors = true
+	_left_wake_mm.instance_count = WAKE_SAMPLES
+	_left_wake_mm.mesh = wquad
+	_left_wake_mm_inst = MultiMeshInstance3D.new()
+	_left_wake_mm_inst.top_level = true
+	_left_wake_mm_inst.multimesh = _left_wake_mm
+	_left_wake_mm_inst.material_override = wake_mat
+	add_child(_left_wake_mm_inst)
+
+	_right_wake_mm = MultiMesh.new()
+	_right_wake_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_right_wake_mm.use_colors = true
+	_right_wake_mm.instance_count = WAKE_SAMPLES
+	_right_wake_mm.mesh = wquad
+	_right_wake_mm_inst = MultiMeshInstance3D.new()
+	_right_wake_mm_inst.top_level = true
+	_right_wake_mm_inst.multimesh = _right_wake_mm
+	_right_wake_mm_inst.material_override = wake_mat
+	add_child(_right_wake_mm_inst)
 
 	# 8. IASA Equipment Root (hidden completely in Act I BARE state)
 	_suit_root = Node3D.new()
@@ -728,6 +768,81 @@ func _build_procedural_rig() -> void:
 	_gyro_ring.mesh = gtorus
 	_gyro_ring.material_override = _make_toon_mat(Color(1.0, 0.86, 0.34), 0.7, 0.5)
 	_suit_root.add_child(_gyro_ring)
+
+	# 9. Thin Metal Exosuit Armor (ARMORED_EVA: Moon, Venus, Space Transits, Outer Giants)
+	_eva_armor_root = Node3D.new()
+	_eva_armor_root.name = "EVAMetalArmor"
+	_eva_armor_root.visible = false
+	_suit_root.add_child(_eva_armor_root)
+
+	var metal_mat := StandardMaterial3D.new()
+	metal_mat.albedo_color = Color(0.76, 0.80, 0.86)
+	metal_mat.metallic = 0.72
+	metal_mat.roughness = 0.32
+	metal_mat.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+	metal_mat.rim_enabled = true
+	metal_mat.rim = 0.45
+
+	var gold_trim_mat := StandardMaterial3D.new()
+	gold_trim_mat.albedo_color = Color(0.96, 0.78, 0.30)
+	gold_trim_mat.metallic = 0.80
+	gold_trim_mat.roughness = 0.28
+	gold_trim_mat.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+	gold_trim_mat.rim_enabled = true
+	gold_trim_mat.rim = 0.55
+
+	# Form-fitting curved dorsal & ventral titanium plates
+	var dorsal_plate := MeshInstance3D.new()
+	var d_cyl := CylinderMesh.new()
+	d_cyl.top_radius = 0.28
+	d_cyl.bottom_radius = 0.37
+	d_cyl.height = 0.52
+	d_cyl.radial_segments = 16
+	dorsal_plate.mesh = d_cyl
+	dorsal_plate.position = Vector3(-0.02, 0.08, 0.0)
+	dorsal_plate.rotation = Vector3(0.0, 0.0, 1.38)
+	dorsal_plate.scale = Vector3(0.84, 1.0, 0.94)
+	dorsal_plate.material_override = metal_mat
+	_eva_armor_root.add_child(dorsal_plate)
+
+	var spine_trim := MeshInstance3D.new()
+	var sp_box := BoxMesh.new()
+	sp_box.size = Vector3(0.50, 0.05, 0.11)
+	spine_trim.mesh = sp_box
+	spine_trim.position = Vector3(-0.04, 0.31, 0.0)
+	spine_trim.rotation = Vector3(0.0, 0.0, 0.18)
+	spine_trim.material_override = gold_trim_mat
+	_eva_armor_root.add_child(spine_trim)
+
+	# Sealed gold-alloy helmet collar
+	var collar := MeshInstance3D.new()
+	var c_torus := TorusMesh.new()
+	c_torus.inner_radius = 0.22
+	c_torus.outer_radius = 0.265
+	c_torus.rings = 20
+	c_torus.ring_segments = 8
+	collar.mesh = c_torus
+	collar.position = Vector3(0.28, 0.17, 0.0)
+	collar.rotation = Vector3(0.0, 0.0, -0.45)
+	collar.material_override = gold_trim_mat
+	_eva_armor_root.add_child(collar)
+
+	# Thin metallic wing-edge guards attached to articulated wing pivots
+	var wg_box := BoxMesh.new()
+	wg_box.size = Vector3(0.14, 0.045, 0.52)
+	_left_wing_guard = MeshInstance3D.new()
+	_left_wing_guard.mesh = wg_box
+	_left_wing_guard.position = Vector3(0.06, 0.01, 0.28)
+	_left_wing_guard.material_override = metal_mat
+	_left_wing_guard.visible = false
+	_left_wing_pivot.add_child(_left_wing_guard)
+
+	_right_wing_guard = MeshInstance3D.new()
+	_right_wing_guard.mesh = wg_box
+	_right_wing_guard.position = Vector3(0.06, 0.01, -0.28)
+	_right_wing_guard.material_override = metal_mat
+	_right_wing_guard.visible = false
+	_right_wing_pivot.add_child(_right_wing_guard)
 
 	_plasma_shell = MeshInstance3D.new()
 	_plasma_shell.visible = false
@@ -947,8 +1062,8 @@ func _make_particle_emitter(
 	proc.initial_velocity_min = speed * 0.75
 	proc.initial_velocity_max = speed * 1.25
 	proc.gravity = Vector3.ZERO
-	proc.scale_min = 0.65
-	proc.scale_max = 1.25
+	proc.scale_min = 0.55
+	proc.scale_max = 1.45
 	proc.color = col
 	p.process_material = proc
 
@@ -968,33 +1083,79 @@ func _emit_rcs_puff(emitter: GPUParticles3D) -> void:
 
 
 func _reset_ribbon() -> void:
-	_ribbon_points.clear()
-	for i in range(RIBBON_POINTS):
-		_ribbon_points.append(global_position + Vector3(-0.18 * float(i), 0.02, 0.0))
+	_left_wake.clear()
+	_right_wake.clear()
+	_wake_emit_accum = 0.0
+	_wake_downwash = 0.0
+	var l_tip := global_position + Vector3(-0.22, 0.04, 0.65)
+	var r_tip := global_position + Vector3(-0.22, 0.04, -0.65)
+	for i in range(WAKE_SAMPLES):
+		_left_wake.append({"pos": l_tip + Vector3(-0.18 * float(i), 0.0, 0.0), "vel": Vector3(-5.0, 0.0, 0.0), "age": float(i) * 0.04})
+		_right_wake.append({"pos": r_tip + Vector3(-0.18 * float(i), 0.0, 0.0), "vel": Vector3(-5.0, 0.0, 0.0), "age": float(i) * 0.04})
 
 
 func _update_ribbon(delta: float) -> void:
-	if _ribbon_mm == null:
+	if _left_wake_mm == null or _right_wake_mm == null:
 		return
-	var anchor := global_position + Vector3(-0.46, 0.02, 0.0)
-	if _ribbon_points.is_empty():
-		_reset_ribbon()
-	_ribbon_points[0] = anchor
-	for i in range(1, _ribbon_points.size()):
-		var prev := _ribbon_points[i - 1]
-		var drift := Vector3(-0.22, sin(_time * 6.5 - float(i) * 0.55) * 0.015, 0.0)
-		_ribbon_points[i] = _ribbon_points[i].lerp(prev + drift, clampf(delta * 24.0, 0.0, 1.0))
+	var in_vacuum := _in_vacuum_override or bool(planet.get("airless", false))
+	_left_wake_mm_inst.visible = not in_vacuum
+	_right_wake_mm_inst.visible = not in_vacuum
+	if in_vacuum:
+		return
 
-	var base_col := Color(1.0, 0.94, 0.78) if _suit_state == GameState.SuitState.BARE else Color(0.55, 0.92, 1.0)
-	for i in range(_ribbon_points.size()):
-		var t := float(i) / float(_ribbon_points.size() - 1)
-		var p := _ribbon_points[i]
-		var next_p := _ribbon_points[i - 1] if i > 0 else anchor + Vector3(0.2, 0.0, 0.0)
+	if _left_wake.is_empty():
+		_reset_ribbon()
+
+	_wake_downwash = maxf(_wake_downwash - delta * 2.8, 0.0)
+	_wake_emit_accum += delta
+
+	var rho := current_density if is_gameplay_active else float(planet.get("base_density_kg_m3", 1.225))
+	var rho_ratio := clampf(rho / 1.225, 0.0, 1.45)
+	var scroll_vx := maxf(velocity.x, float(planet.get("cruise_speed", 6.5)))
+
+	# Advect existing wake parcels with local wind & turbulent diffusion
+	for i in range(WAKE_SAMPLES):
+		var lp: Dictionary = _left_wake[i]
+		var rp: Dictionary = _right_wake[i]
+		lp["pos"] = (lp["pos"] as Vector3) + (lp["vel"] as Vector3) * delta
+		rp["pos"] = (rp["pos"] as Vector3) + (rp["vel"] as Vector3) * delta
+		lp["age"] = float(lp["age"]) + delta
+		rp["age"] = float(rp["age"]) + delta
+
+	# Emit fresh wingtip vortex parcels at ~35 Hz
+	if _wake_emit_accum >= 0.028:
+		_wake_emit_accum = 0.0
+		for i in range(WAKE_SAMPLES - 1, 0, -1):
+			_left_wake[i] = _left_wake[i - 1].duplicate()
+			_right_wake[i] = _right_wake[i - 1].duplicate()
+		var l_world := _left_wing_pivot.global_position + Vector3(-0.22, 0.0, 0.56) if _left_wing_pivot else global_position + Vector3(-0.22, 0.04, 0.65)
+		var r_world := _right_wing_pivot.global_position + Vector3(-0.22, 0.0, -0.56) if _right_wing_pivot else global_position + Vector3(-0.22, 0.04, -0.65)
+		var base_vx := -scroll_vx * 0.42 + current_wind.x * 0.65
+		var downwash_vy := -1.85 * _wake_downwash + current_wind.y * 0.45
+		_left_wake[0] = {"pos": l_world, "vel": Vector3(base_vx, downwash_vy, 0.42 * _wake_downwash), "age": 0.0}
+		_right_wake[0] = {"pos": r_world, "vel": Vector3(base_vx, downwash_vy, -0.42 * _wake_downwash), "age": 0.0}
+
+	var base_col := Color(0.98, 0.96, 0.92) if _suit_state == GameState.SuitState.BARE else Color(0.84, 0.96, 1.0)
+	if str(planet.get("id", "")) == "venus":
+		base_col = Color(1.0, 0.88, 0.56)
+	var max_alpha := clampf(0.11 + rho_ratio * 0.36, 0.06, 0.56)
+
+	_apply_wake_multimesh(_left_wake_mm, _left_wake, base_col, max_alpha)
+	_apply_wake_multimesh(_right_wake_mm, _right_wake, base_col, max_alpha)
+
+
+func _apply_wake_multimesh(mm: MultiMesh, parcels: Array[Dictionary], col: Color, max_alpha: float) -> void:
+	for i in range(WAKE_SAMPLES):
+		var t := float(i) / float(WAKE_SAMPLES - 1)
+		var p: Vector3 = parcels[i]["pos"]
+		var next_p: Vector3 = parcels[i - 1]["pos"] if i > 0 else p + Vector3(0.24, 0.0, 0.0)
 		var dir := next_p - p
 		var ang := atan2(dir.y, dir.x) if dir.length_squared() > 0.0001 else 0.0
-		var b := Basis(Vector3.FORWARD, -ang).scaled(Vector3(1.0, lerpf(1.0, 0.14, t), 1.0))
-		_ribbon_mm.set_instance_transform(i, Transform3D(b, p))
-		_ribbon_mm.set_instance_color(i, Color(base_col.r, base_col.g, base_col.b, lerpf(0.62, 0.0, t)))
+		# Turbulent diffusion widens slightly while density-scaled alpha fades smoothly
+		var spread := lerpf(0.65, 1.65, t)
+		var b := Basis(Vector3.BACK, ang).scaled(Vector3(1.0, spread, 1.0))
+		mm.set_instance_transform(i, Transform3D(b, p))
+		mm.set_instance_color(i, Color(col.r, col.g, col.b, max_alpha * pow(1.0 - t, 1.35)))
 
 
 func _emit_powerups() -> void:

@@ -24,6 +24,7 @@ enum LaunchMode {
 enum SuitState {
 	BARE,
 	IASA_SUITED,
+	ARMORED_EVA,
 }
 
 var current_planet_id: String = "earth"
@@ -37,6 +38,7 @@ var act_two_unlocked: bool = false
 
 # Hidden debug toggle (F12): never saved, never active by default.
 var debug_unlock_all: bool = false
+var debug_pace_multiplier: float = 1.0
 
 # Player preferences
 var ghost_arc_enabled: bool = true
@@ -85,9 +87,25 @@ func is_act_one(planet_id: String = "") -> bool:
 	return int(p.get("act", 1)) == 1
 
 
+func is_debug_build() -> bool:
+	return OS.has_feature("debug")
+
+
+func get_effective_pace_multiplier() -> float:
+	return debug_pace_multiplier if OS.has_feature("debug") else 1.0
+
+
+func set_debug_pace_multiplier(val: float) -> void:
+	if not OS.has_feature("debug"):
+		return
+	debug_pace_multiplier = clampf(val, 0.5, 4.0)
+
+
 func get_suit_state_for_planet(planet_id: String) -> SuitState:
 	if is_act_one(planet_id):
 		return SuitState.BARE
+	if planet_id in ["moon", "venus", "jupiter", "saturn", "uranus", "neptune"]:
+		return SuitState.ARMORED_EVA
 	return SuitState.IASA_SUITED
 
 
