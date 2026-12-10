@@ -107,6 +107,8 @@ func start_title_backdrop() -> void:
 		_iasa_facility.visible = false
 	apply_planet_environment("earth")
 	bird.configure_for_planet(PlanetsData.get_planet("earth"), 0)
+	AudioDirector.set_rain_intensity(0.0)
+	AudioDirector.set_airspeed(0.0, true)
 	cinema.set_title_orbit()
 
 
@@ -284,8 +286,18 @@ func _process(delta: float) -> void:
 
 	if not is_running_stage:
 		_set_ghost_arc_visible(false)
+		AudioDirector.set_airspeed(0.0, true)
+		if cinema.mode == CinemaDirector.Mode.IASA_SUITING_UP:
+			if _rain_particles:
+				_rain_particles.emitting = false
+			var env := world_env.environment
+			if env and env.sky and env.sky.sky_material is ShaderMaterial:
+				var sm := env.sky.sky_material as ShaderMaterial
+				var cur_h: Color = sm.get_shader_parameter("horizon_color")
+				sm.set_shader_parameter("horizon_color", cur_h.lerp(Color(0.36, 0.72, 0.78), clampf(delta * 0.85, 0.0, 1.0)))
 		return
 
+	AudioDirector.set_airspeed(bird.velocity.length(), bool(current_planet.get("airless", false)))
 	_update_ghost_trajectory_arc()
 
 	if in_boss_phase:

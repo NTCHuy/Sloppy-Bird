@@ -41,6 +41,11 @@ var _facility_pos: Vector3 = Vector3.ZERO
 var _iasa_refs: Dictionary = {}
 var _slam_start_pos: Vector3 = Vector3.ZERO
 var _cues_fired: Dictionary = {}
+var _blend_start_pos: Vector3 = Vector3.ZERO
+var _blend_start_look: Vector3 = Vector3.ZERO
+var _blend_start_fov: float = 46.0
+var _transition_blend: float = 1.0
+var _transition_tween: Tween
 var _rng := RandomNumberGenerator.new()
 
 const GAMEPLAY_CAM_OFFSET := Vector3(4.6, 0.35, 16.2)
@@ -58,6 +63,7 @@ func setup(cam: Camera3D, bird_ref: SloppyBird) -> void:
 
 
 func set_title_orbit() -> void:
+	_begin_camera_transition(0.85)
 	mode = Mode.TITLE_ORBIT
 	_elapsed = 0.0
 	_shake_intensity = 0.0
@@ -71,6 +77,7 @@ func set_title_orbit() -> void:
 
 
 func enter_gameplay_lock() -> void:
+	_begin_camera_transition(0.65)
 	mode = Mode.GAMEPLAY
 	_shake_intensity = 0.0
 	_skippable = false
@@ -80,6 +87,30 @@ func enter_gameplay_lock() -> void:
 		bird.set_orbital_boost(false)
 		bird.set_cinematic_mode(false)
 	AudioDirector.set_reentry_intensity(0.0)
+
+
+func _begin_camera_transition(duration: float = 0.75) -> void:
+	if camera == null:
+		return
+	_blend_start_pos = camera.global_position
+	_blend_start_fov = camera.fov
+	_blend_start_look = camera.global_position - camera.global_transform.basis.z * 12.0
+	if _transition_tween and _transition_tween.is_valid():
+		_transition_tween.kill()
+	_transition_blend = 0.0
+	_transition_tween = create_tween()
+	_transition_tween.tween_property(self, "_transition_blend", 1.0, duration).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+
+
+func _apply_camera_pose(target_pos: Vector3, target_look: Vector3, target_fov: float) -> void:
+	if _transition_blend < 0.999:
+		camera.global_position = _blend_start_pos.lerp(target_pos, _transition_blend)
+		camera.fov = lerpf(_blend_start_fov, target_fov, _transition_blend)
+		_apply_look_with_shake(_blend_start_look.lerp(target_look, _transition_blend))
+	else:
+		camera.global_position = target_pos
+		camera.fov = target_fov
+		_apply_look_with_shake(target_look)
 
 
 func trigger_shake(amount: float) -> void:
@@ -119,6 +150,7 @@ func play_prologue(planet: Dictionary) -> void:
 
 
 func play_stage_intro(planet: Dictionary) -> void:
+	_begin_camera_transition(0.6)
 	mode = Mode.STAGE_INTRO
 	_kind_name = "stage_intro"
 	_elapsed = 0.0
@@ -153,6 +185,7 @@ func play_stage_intro(planet: Dictionary) -> void:
 
 
 func play_orbital_escape(planet: Dictionary) -> void:
+	_begin_camera_transition(0.75)
 	mode = Mode.ORBITAL_ESCAPE
 	_kind_name = "orbital_escape"
 	_elapsed = 0.0
@@ -268,6 +301,7 @@ func play_boss_defeat(boss_name: String, boss_pos: Vector3) -> void:
 
 
 func play_iasa_window_slam(facility_pos: Vector3, refs: Dictionary) -> void:
+	_begin_camera_transition(0.85)
 	mode = Mode.IASA_WINDOW_SLAM
 	_kind_name = "iasa_window_slam"
 	_elapsed = 0.0
@@ -286,6 +320,9 @@ func play_iasa_window_slam(facility_pos: Vector3, refs: Dictionary) -> void:
 
 
 func play_iasa_suiting_up(facility_pos: Vector3, refs: Dictionary) -> void:
+	_begin_camera_transition(0.95)
+	AudioDirector.set_rain_intensity(0.0)
+	AudioDirector.set_wind_override(0.18)
 	mode = Mode.IASA_SUITING_UP
 	_kind_name = "iasa_suiting_up"
 	_elapsed = 0.0
@@ -351,9 +388,7 @@ func _process_title_orbit() -> void:
 	bird.global_position = Vector3(-0.6 + sway * 0.6, 1.35 + sin(_elapsed * 1.3) * 0.28, 0.0)
 	bird.rotation = Vector3(0.0, 0.0, cos(_elapsed * 1.3) * 0.06)
 	var cam_pos := Vector3(2.8 + cos(_elapsed * 0.25) * 1.4, 1.85 + sin(_elapsed * 0.35) * 0.45, 11.4)
-	camera.global_position = cam_pos
-	camera.look_at(Vector3(2.2, 0.3, -8.0), Vector3.UP)
-	camera.fov = 48.0
+	_apply_camera_pose(cam_pos, Vector3(2.2, 0.3, -8.0), 48.0)
 
 
 func _process_gameplay_camera(delta: float) -> void:
@@ -367,9 +402,12 @@ func _process_gameplay_camera(delta: float) -> void:
 		clampf(bird.global_position.y * 0.14 + GAMEPLAY_LOOK_OFFSET.y, -1.0, 1.4),
 		0.0
 	)
-	camera.global_position = camera.global_position.lerp(target_pos, clampf(delta * 9.0, 0.0, 1.0))
-	camera.fov = lerpf(camera.fov, GAMEPLAY_FOV, clampf(delta * 6.0, 0.0, 1.0))
-	_apply_look_with_shake(target_look)
+	if _transition_blend < 0.999:
+		_apply_camera_pose(target_pos, target_look, GAMEPLAY_FOV)
+	else:
+		camera.global_position = camera.global_position.lerp(target_pos, clampf(delta * 9.0, 0.0, 1.0))
+		camera.fov = lerpf(camera.fov, GAMEPLAY_FOV, clampf(delta * 6.0, 0.0, 1.0))
+		_apply_look_with_shake(target_look)
 
 
 func _process_prologue() -> void:
@@ -403,29 +441,25 @@ func _process_prologue() -> void:
 
 func _process_stage_intro() -> void:
 	var t := clampf(_elapsed / _duration, 0.0, 1.0)
-	var k := _smoothstep(t)
+	var k := _ease_in_out_cubic(t)
 	bird.global_position = Vector3(lerpf(_intro_anchor_x - 2.6, _intro_anchor_x, k), 0.9 + sin(t * PI) * 0.35, 0.0)
 	var start_cam := Vector3(_intro_anchor_x - 4.8, 3.0, 11.6)
 	var end_cam := Vector3(bird.global_position.x + GAMEPLAY_CAM_OFFSET.x, GAMEPLAY_CAM_OFFSET.y, GAMEPLAY_CAM_OFFSET.z)
-	camera.global_position = start_cam.lerp(end_cam, k)
-	camera.fov = lerpf(54.0, GAMEPLAY_FOV, k)
 	var look_t := (bird.global_position + Vector3(1.5, -0.5, -2.0)).lerp(
 		Vector3(bird.global_position.x + GAMEPLAY_LOOK_OFFSET.x, GAMEPLAY_LOOK_OFFSET.y, 0.0), k
 	)
-	camera.look_at(look_t, Vector3.UP)
+	_apply_camera_pose(start_cam.lerp(end_cam, k), look_t, lerpf(54.0, GAMEPLAY_FOV, k))
 	if t >= 1.0:
 		_finish_current_cutscene()
 
 
 func _process_orbital_escape(delta: float) -> void:
 	var t := clampf(_elapsed / _duration, 0.0, 1.0)
-	var k := _smoothstep(t)
+	var k := _ease_in_out_cubic(t)
 	bird.global_position += Vector3(8.5 * delta, (2.6 + k * 4.5) * delta, 0.0)
 	bird.rotation.z = lerpf(bird.rotation.z, 0.36, delta * 3.0)
 	var cam_offset := Vector3(lerpf(-4.2, -7.5, k), lerpf(-0.6, -2.2, k), lerpf(9.5, 14.5, k))
-	camera.global_position = bird.global_position + cam_offset
-	camera.fov = lerpf(48.0, 56.0, k)
-	_apply_look_with_shake(bird.global_position + Vector3(2.4, 0.4, -2.0))
+	_apply_camera_pose(bird.global_position + cam_offset, bird.global_position + Vector3(2.4, 0.4, -2.0), lerpf(48.0, 56.0, k))
 	if t >= 1.0:
 		_finish_current_cutscene()
 
@@ -543,14 +577,17 @@ func _process_iasa_window_slam(delta: float) -> void:
 
 	if t < 1.85:
 		# 0.0 - 1.85s: Gust whips Sloppy Bird toward the panoramic glass wall
-		var k := pow(_smoothstep(t / 1.85), 1.35)
+		var k := pow(_ease_in_out_cubic(t / 1.85), 1.25)
 		bird.global_position = _slam_start_pos.lerp(glass_pos, k)
 		bird.rotation = Vector3(sin(t * 14.0) * 0.28, 0.0, lerpf(0.15, -0.35, k))
 		var cam_start := _slam_start_pos + GAMEPLAY_CAM_OFFSET
 		var cam_3d := _facility_pos + Vector3(-5.8, 1.8, 8.6)
-		camera.global_position = cam_start.lerp(cam_3d, _smoothstep(t / 1.85))
-		camera.fov = lerpf(GAMEPLAY_FOV, 50.0, _smoothstep(t / 1.85))
-		_apply_look_with_shake(bird.global_position.lerp(_facility_pos + Vector3(1.2, 0.2, -0.4), 0.5))
+		var ck0 := _ease_in_out_cubic(t / 1.85)
+		_apply_camera_pose(
+			cam_start.lerp(cam_3d, ck0),
+			bird.global_position.lerp(_facility_pos + Vector3(1.2, 0.2, -0.4), 0.5),
+			lerpf(GAMEPLAY_FOV, 50.0, ck0)
+		)
 	elif t < 4.5:
 		# 1.85 - 4.5s: Comedic THUD against the glass, then slow slide down to the observation ledge
 		if not _cues_fired.has("thud"):
@@ -583,10 +620,12 @@ func _process_iasa_window_slam(delta: float) -> void:
 
 		var cam_3d := _facility_pos + Vector3(-5.8, 1.8, 8.6)
 		var cam_close := _facility_pos + Vector3(-3.2, -0.2, 5.4)
-		var ck := _smoothstep((t - 1.85) / 2.65)
-		camera.global_position = cam_3d.lerp(cam_close, ck)
-		camera.fov = lerpf(50.0, 44.0, ck)
-		_apply_look_with_shake(bird.global_position.lerp(_facility_pos + Vector3(1.6, 0.0, -0.4), ck * 0.65))
+		var ck := _ease_in_out_cubic((t - 1.85) / 2.65)
+		_apply_camera_pose(
+			cam_3d.lerp(cam_close, ck),
+			bird.global_position.lerp(_facility_pos + Vector3(1.6, 0.0, -0.4), ck * 0.65),
+			lerpf(50.0, 44.0, ck)
+		)
 	else:
 		# 4.5 - 11.5s: Over-the-shoulder look past console into holographic wind tunnel; 3 pitch pecks!
 		var peck := 0.0
@@ -625,11 +664,13 @@ func _process_iasa_window_slam(delta: float) -> void:
 
 		var cam_close := _facility_pos + Vector3(-3.2, -0.2, 5.4)
 		var cam_ots := _facility_pos + Vector3(-2.6, -0.35, 3.2)
-		var ok := _smoothstep(clampf((t - 4.5) / 1.4, 0.0, 1.0))
-		camera.global_position = cam_close.lerp(cam_ots, ok)
-		camera.fov = lerpf(44.0, 48.0, ok)
+		var ok := _ease_in_out_cubic(clampf((t - 4.5) / 1.4, 0.0, 1.0))
 		var holo_target := _facility_pos + Vector3(2.8, 0.25, -0.4)
-		_apply_look_with_shake((bird.global_position + Vector3(0.6, 0.1, 0.0)).lerp(holo_target, ok))
+		_apply_camera_pose(
+			cam_close.lerp(cam_ots, ok),
+			(bird.global_position + Vector3(0.6, 0.1, 0.0)).lerp(holo_target, ok),
+			lerpf(44.0, 48.0, ok)
+		)
 
 	if t >= _duration:
 		_finish_current_cutscene()
@@ -660,19 +701,24 @@ func _process_iasa_suiting_up() -> void:
 
 	if t < 4.3:
 		# Smooth hero orbit around Sloppy Bird on the warm assembly perch
-		var ang := lerpf(0.9, -0.35, _smoothstep(t / 4.3))
-		var dist := lerpf(3.4, 2.3, _smoothstep(t / 4.3))
-		camera.global_position = perch_pos + Vector3(cos(ang) * dist, 0.45, sin(ang) * dist)
-		camera.fov = 44.0
-		camera.look_at(perch_pos + Vector3(0.15, 0.18, 0.0), Vector3.UP)
+		var k_orb := _ease_in_out_cubic(t / 4.3)
+		var ang := lerpf(0.9, -0.35, k_orb)
+		var dist := lerpf(3.4, 2.3, k_orb)
+		_apply_camera_pose(
+			perch_pos + Vector3(cos(ang) * dist, 0.45, sin(ang) * dist),
+			perch_pos + Vector3(0.15, 0.18, 0.0),
+			44.0
+		)
 	else:
 		# First-person POV transition behind the curved flight visor + Living Physics HUD Boot-Up!
-		var pov_k := _smoothstep((t - 4.3) / 1.1)
+		var pov_k := _ease_in_out_cubic((t - 4.3) / 1.1)
 		var orbit_end := perch_pos + Vector3(cos(-0.35) * 2.3, 0.45, sin(-0.35) * 2.3)
 		var visor_pov := perch_pos + Vector3(0.45, 0.28, 0.0)
-		camera.global_position = orbit_end.lerp(visor_pov, pov_k)
-		camera.fov = lerpf(44.0, 62.0, pov_k)
-		camera.look_at(perch_pos + Vector3(8.0, 1.2, 0.0), Vector3.UP)
+		_apply_camera_pose(
+			orbit_end.lerp(visor_pov, pov_k),
+			perch_pos + Vector3(8.0, 1.2, 0.0),
+			lerpf(44.0, 62.0, pov_k)
+		)
 
 		if t >= 4.9 and not _cues_fired.has("visor_boot"):
 			_cues_fired["visor_boot"] = true
@@ -706,3 +752,8 @@ func _finish_current_cutscene() -> void:
 static func _smoothstep(x: float) -> float:
 	var c := clampf(x, 0.0, 1.0)
 	return c * c * (3.0 - 2.0 * c)
+
+
+static func _ease_in_out_cubic(x: float) -> float:
+	var c := clampf(x, 0.0, 1.0)
+	return 4.0 * c * c * c if c < 0.5 else 1.0 - pow(-2.0 * c + 2.0, 3.0) * 0.5
