@@ -67,7 +67,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func is_planet_unlocked(planet_id: String) -> bool:
-	if planet_id in ["earth", "earth_gale", "moon", "mars", "venus"]:
+	if planet_id in ["earth", "earth_gale", "moon", "mars", "venus", "jupiter", "saturn"]:
 		return true
 	return debug_unlock_all
 

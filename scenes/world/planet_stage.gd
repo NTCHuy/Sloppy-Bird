@@ -86,6 +86,16 @@ var _mars_dust_particles: GPUParticles3D
 var _venus_vista: Node3D
 var _venus_cloud_layers: Array[Dictionary] = []
 var _venus_haze_particles: GPUParticles3D
+var _galilean_moons: Node3D
+var _jupiter_vista: Node3D
+var _jupiter_layers: Array[Dictionary] = []
+var _jupiter_jet_ribbons: Array[Dictionary] = []
+var _jupiter_lightning_mats: Array[StandardMaterial3D] = []
+var _jupiter_lightning_timers: Array[float] = []
+var _saturn_vista: Node3D
+var _saturn_layers: Array[Dictionary] = []
+var _saturn_sky_rings: Node3D
+var _saturn_ice_particles: GPUParticles3D
 
 # Gameplay entities & pooled caches
 const GHOST_DOT_COUNT := 12
@@ -234,6 +244,12 @@ func launch_inter_act_transition(dest_planet_id: String) -> void:
 		_mars_dust_particles.emitting = false
 	if _venus_haze_particles:
 		_venus_haze_particles.emitting = false
+	if _jupiter_vista:
+		_jupiter_vista.visible = false
+	if _saturn_vista:
+		_saturn_vista.visible = false
+	if _saturn_ice_particles:
+		_saturn_ice_particles.emitting = false
 	if _distant_earth:
 		_distant_earth.visible = (dest_planet_id == "moon")
 	if _lunar_launchpad:
@@ -247,6 +263,10 @@ func launch_inter_act_transition(dest_planet_id: String) -> void:
 		_atmo_mesh.visible = true
 		_atmo_mesh.scale = Vector3.ONE * 0.36
 		_atmo_mesh.position = _planet_mesh.position
+	if _galilean_moons:
+		_galilean_moons.visible = (dest_planet_id == "jupiter")
+		if _galilean_moons.visible and _planet_mesh:
+			_galilean_moons.position = _planet_mesh.position
 
 	bird.configure_for_planet(current_planet, GameState.get_suit_tier_for_planet(dest_planet_id))
 	GameState.unlock_logbook(dest_planet_id)
@@ -330,8 +350,9 @@ func apply_planet_environment(planet_id: String) -> void:
 			_atmo_mat.set_shader_parameter("intensity", float(current_planet.get("atmo_intensity", 1.0)))
 		if _ring_mesh:
 			var has_rings := bool(current_planet.get("has_rings", false))
-			_ring_mesh.visible = has_rings
-			if has_rings:
+			var is_close_surface_rings := planet_id in ["moon", "mars", "venus", "jupiter", "saturn"]
+			_ring_mesh.visible = has_rings and not is_close_surface_rings
+			if _ring_mesh.visible:
 				var tilt := deg_to_rad(float(current_planet.get("axial_tilt_deg", 26.7)))
 				_ring_mesh.rotation = Vector3(0.32, 0.0, tilt * 0.45)
 		if _lunar_vista:
@@ -344,13 +365,21 @@ func apply_planet_environment(planet_id: String) -> void:
 			_venus_vista.visible = (planet_id == "venus")
 		if _venus_haze_particles:
 			_venus_haze_particles.emitting = (planet_id == "venus")
+		if _jupiter_vista:
+			_jupiter_vista.visible = (planet_id == "jupiter")
+		if _saturn_vista:
+			_saturn_vista.visible = (planet_id == "saturn")
+		if _saturn_ice_particles:
+			_saturn_ice_particles.emitting = (planet_id == "saturn")
+		if _galilean_moons:
+			_galilean_moons.visible = false
 		if _planet_mesh and _atmo_mesh:
-			var is_act2_surface := planet_id in ["moon", "mars", "venus"]
-			var p_pos := Vector3(4.0, -71.5, -36.0) if is_act2_surface else Vector3(4.0, -68.5, -24.0)
+			var is_close_surface := planet_id in ["moon", "mars", "venus", "jupiter", "saturn"]
+			var p_pos := Vector3(4.0, -71.5, -36.0) if is_close_surface else Vector3(4.0, -68.5, -24.0)
 			_planet_mesh.position = p_pos
 			_atmo_mesh.position = p_pos
-			# Eliminate heavy full-screen alpha atmosphere overdraw during close Act II surface flight
-			_atmo_mesh.visible = not is_act2_surface
+			# Eliminate heavy full-screen alpha atmosphere overdraw during close surface flight
+			_atmo_mesh.visible = not is_close_surface
 		if _distant_earth:
 			_distant_earth.visible = (planet_id == "moon")
 		if _lunar_launchpad:
@@ -358,7 +387,7 @@ func apply_planet_environment(planet_id: String) -> void:
 
 		var c_density := float(current_planet.get("cloud_density", 0.0))
 		var c_col: Color = current_planet.get("cloud_color", Color(1.0, 0.94, 0.86, 0.8))
-		var show_space_clouds := (c_density > 0.05) and not (planet_id in ["moon", "mars", "venus"])
+		var show_space_clouds := (c_density > 0.05) and not (planet_id in ["moon", "mars", "venus", "jupiter", "saturn"])
 		for cn in _space_clouds:
 			cn.visible = show_space_clouds
 			if show_space_clouds:
@@ -366,7 +395,7 @@ func apply_planet_environment(planet_id: String) -> void:
 					if child is MeshInstance3D and child.material_override is StandardMaterial3D:
 						var cm := child.material_override as StandardMaterial3D
 						cm.albedo_color = Color(c_col.r, c_col.g, c_col.b, clampf(c_col.a * c_density, 0.0, 0.92))
-		var has_wind := not (current_planet.get("wind_shear_layers", []) as Array).is_empty()
+		var has_wind := not (current_planet.get("wind_shear_layers", []) as Array).is_empty() and planet_id != "jupiter"
 		for wr in _wind_ribbons:
 			wr.visible = has_wind
 
@@ -390,8 +419,17 @@ func _apply_graphics_settings() -> void:
 	if _venus_haze_particles:
 		_venus_haze_particles.amount_ratio = mult
 		_venus_haze_particles.visible = (SettingsManager.current_preset != SettingsManager.Preset.LOW)
+	if _saturn_ice_particles:
+		_saturn_ice_particles.amount_ratio = mult
+		_saturn_ice_particles.visible = (SettingsManager.current_preset != SettingsManager.Preset.LOW)
+	if not _jupiter_jet_ribbons.is_empty():
+		var keep_jup := maxi(2, int(round(float(_jupiter_jet_ribbons.size()) * mult)))
+		for i in range(_jupiter_jet_ribbons.size()):
+			var jnode: MeshInstance3D = _jupiter_jet_ribbons[i].get("node")
+			if is_instance_valid(jnode):
+				jnode.visible = (i < keep_jup)
 	_apply_ribbon_density(_mars_dust_ribbons, mult)
-	var has_wind := not (current_planet.get("wind_shear_layers", []) as Array).is_empty()
+	var has_wind := not (current_planet.get("wind_shear_layers", []) as Array).is_empty() and current_planet_id != "jupiter"
 	if has_wind:
 		_apply_ribbon_density(_wind_ribbons, mult)
 	if bird:
@@ -467,7 +505,7 @@ func _process(delta: float) -> void:
 	if _space_world.visible:
 		_space_world.global_position.x = bird.global_position.x
 		if _planet_mesh:
-			_planet_mesh.visible = not (is_running_stage and current_planet_id in ["moon", "mars", "venus"])
+			_planet_mesh.visible = not (is_running_stage and current_planet_id in ["moon", "mars", "venus", "jupiter", "saturn"])
 		_update_space_parallax(delta)
 
 	if not is_running_stage:
@@ -490,7 +528,7 @@ func _process(delta: float) -> void:
 
 	AudioDirector.set_airspeed(bird.velocity.length(), bool(current_planet.get("airless", false)))
 	_update_ghost_trajectory_arc()
-	bird.in_vortex_zone = in_boss_phase and (str(current_planet.get("boss_id", "")) in ["dust_devil_colossus", "great_dark_spot"])
+	bird.in_vortex_zone = in_boss_phase and (str(current_planet.get("boss_id", "")) in ["dust_devil_colossus", "great_red_spot", "great_dark_spot"])
 
 	var t_mode := str(current_planet.get("thermal_mode", "none"))
 	if in_boss_phase:
@@ -526,7 +564,7 @@ func _process(delta: float) -> void:
 				_spawn_powerup(_next_aerogel_x, "aerogel_shield")
 				_next_aerogel_x += 72.0
 
-	_update_obstacles()
+	_update_obstacles(delta)
 	_update_powerups(delta)
 
 	if dist >= target_dist - 14.0 and not _finale_spawned:
@@ -596,6 +634,8 @@ func _on_cutscene_finished(kind: String) -> void:
 				_planet_mesh.scale = Vector3.ONE
 			if _atmo_mesh:
 				_atmo_mesh.scale = Vector3.ONE
+			if _galilean_moons:
+				_galilean_moons.visible = false
 			launch_planet(current_planet_id, GameState.LaunchMode.CINEMA_REENTRY)
 		"interplanetary_transit":
 			launch_planet(current_planet_id, GameState.LaunchMode.CINEMA_REENTRY)
@@ -642,6 +682,12 @@ func _spawn_obstacle_pair(x_pos: float) -> void:
 		return
 	if current_planet_id == "venus":
 		_spawn_venus_sulfuric_obstacle(x_pos, gap_y, half_gap)
+		return
+	if current_planet_id == "jupiter":
+		_spawn_jupiter_storm_obstacle(x_pos, gap_y, half_gap)
+		return
+	if current_planet_id == "saturn":
+		_spawn_saturn_ice_obstacle(x_pos, gap_y, half_gap)
 		return
 
 	var pillar_h := 11.0
@@ -1030,6 +1076,17 @@ func _init_act2_obstacle_cache() -> void:
 	_act2_mat_cache["venus_amber"] = _make_flat_toon_mat(Color(0.94, 0.62, 0.18), 0.55)
 	_act2_mat_cache["venus_glow"] = _make_unshaded_mat(Color(1.0, 0.86, 0.42))
 
+	# Shared Act III materials (Jupiter banded storm anvils & Saturn ice-ring fragments)
+	_act2_mat_cache["jup_ochre"] = _make_flat_toon_mat(Color(0.74, 0.44, 0.24), 0.35)
+	_act2_mat_cache["jup_cream"] = _make_flat_toon_mat(Color(0.96, 0.86, 0.70), 0.45)
+	_act2_mat_cache["jup_rust"] = _make_flat_toon_mat(Color(0.56, 0.24, 0.16), 0.30)
+	_act2_mat_cache["jup_amber_glow"] = _make_unshaded_mat(Color(1.0, 0.82, 0.46))
+
+	_act2_mat_cache["sat_ice_light"] = _make_flat_toon_mat(Color(0.86, 0.94, 1.0), 0.60)
+	_act2_mat_cache["sat_ice_cyan"] = _make_flat_toon_mat(Color(0.62, 0.84, 0.96), 0.52)
+	_act2_mat_cache["sat_ice_champagne"] = _make_flat_toon_mat(Color(0.92, 0.85, 0.68), 0.45)
+	_act2_mat_cache["sat_ice_rim"] = _make_unshaded_mat(Color(0.88, 0.98, 1.0))
+
 	# Shared unit-height CylinderMeshes (scaled in Y per obstacle)
 	_act2_mesh_cache["moon_spire_up"] = _make_unit_cyl(0.52, 1.24, 6)
 	_act2_mesh_cache["moon_spire_dn"] = _make_unit_cyl(1.24, 0.52, 6)
@@ -1050,6 +1107,17 @@ func _init_act2_obstacle_cache() -> void:
 	_act2_mesh_cache["venus_band_0"] = _make_unit_cyl(0.82, 0.88, 10, 0.34)
 	_act2_mesh_cache["venus_band_1"] = _make_unit_cyl(1.06, 1.14, 10, 0.34)
 	_act2_mesh_cache["venus_tip"] = _make_unit_cyl(0.66, 0.66, 10, 0.14)
+
+	# Shared Act III Jupiter & Saturn meshes
+	_act2_mesh_cache["jup_col_up"] = _make_unit_cyl(0.88, 1.18, 8)
+	_act2_mesh_cache["jup_col_dn"] = _make_unit_cyl(1.18, 0.88, 8)
+	_act2_mesh_cache["jup_band_mid"] = _make_unit_cyl(1.06, 1.06, 8, 0.42)
+	_act2_mesh_cache["jup_anvil_cap"] = _make_unit_cyl(1.24, 0.92, 8, 0.24)
+
+	var sat_box := BoxMesh.new()
+	sat_box.size = Vector3(1.28, 1.28, 1.12)
+	_act2_mesh_cache["sat_shard_core"] = sat_box
+	_act2_mesh_cache["sat_shard_prism"] = _make_unit_cyl(0.62, 0.88, 5, 1.35)
 
 	# Shared Holographic Power-Up Ring assets
 	var pu_ring := TorusMesh.new()
@@ -1215,6 +1283,113 @@ func _make_venus_sulfuric_column(height: float, inverted: bool) -> Node3D:
 	return root
 
 
+func _spawn_jupiter_storm_obstacle(x_pos: float, gap_y: float, half_gap: float) -> void:
+	var floor_y := -6.2
+	var bot_h := maxf((gap_y - half_gap) - floor_y, 1.8)
+	var top_bot_y := gap_y + half_gap
+	var top_h := maxf(8.5 - top_bot_y, 1.8)
+
+	var bot_root := _make_jupiter_storm_column(bot_h, false)
+	bot_root.position = Vector3(x_pos, floor_y + bot_h * 0.5, 0.0)
+	add_child(bot_root)
+
+	var top_root := _make_jupiter_storm_column(top_h, true)
+	top_root.position = Vector3(x_pos, top_bot_y + top_h * 0.5, 0.0)
+	add_child(top_root)
+
+	_obstacles.append({
+		"x": x_pos,
+		"gap_y": gap_y,
+		"half_gap": half_gap,
+		"top": top_root,
+		"bot": bot_root,
+		"guide": null,
+		"scored": false,
+	})
+
+
+func _make_jupiter_storm_column(height: float, inverted: bool) -> Node3D:
+	## Ch. 6 Jupiter: Banded ochre, cream, and rust convective storm-anvil columns (cached assets).
+	var root := Node3D.new()
+	var col := MeshInstance3D.new()
+	col.mesh = _act2_mesh_cache["jup_col_dn" if inverted else "jup_col_up"]
+	col.scale = Vector3(1.0, height, 1.0)
+	col.material_override = _act2_mat_cache["jup_ochre"]
+	root.add_child(col)
+
+	var band := MeshInstance3D.new()
+	band.mesh = _act2_mesh_cache["jup_band_mid"]
+	band.position = Vector3(0.0, (-height * 0.16) if inverted else (height * 0.16), 0.0)
+	band.material_override = _act2_mat_cache["jup_cream"]
+	root.add_child(band)
+
+	var rust_band := MeshInstance3D.new()
+	rust_band.mesh = _act2_mesh_cache["jup_band_mid"]
+	rust_band.scale = Vector3(0.92, 0.65, 0.92)
+	rust_band.position = Vector3(0.0, (height * 0.18) if inverted else (-height * 0.18), 0.0)
+	rust_band.material_override = _act2_mat_cache["jup_rust"]
+	root.add_child(rust_band)
+
+	var anvil := MeshInstance3D.new()
+	anvil.mesh = _act2_mesh_cache["jup_anvil_cap"]
+	anvil.position = Vector3(0.0, (-height * 0.5 + 0.12) if inverted else (height * 0.5 - 0.12), 0.0)
+	if inverted:
+		anvil.rotation.z = PI
+	anvil.material_override = _act2_mat_cache["jup_amber_glow"]
+	root.add_child(anvil)
+	return root
+
+
+func _spawn_saturn_ice_obstacle(x_pos: float, gap_y: float, half_gap: float) -> void:
+	var floor_y := -6.2
+	var bot_h := maxf((gap_y - half_gap) - floor_y, 1.8)
+	var top_bot_y := gap_y + half_gap
+	var top_h := maxf(8.5 - top_bot_y, 1.8)
+
+	var tumblers: Array = []
+	var bot_root := _make_saturn_ice_column(bot_h, tumblers)
+	bot_root.position = Vector3(x_pos, floor_y + bot_h * 0.5, 0.0)
+	add_child(bot_root)
+
+	var top_root := _make_saturn_ice_column(top_h, tumblers)
+	top_root.position = Vector3(x_pos, top_bot_y + top_h * 0.5, 0.0)
+	add_child(top_root)
+
+	_obstacles.append({
+		"x": x_pos,
+		"gap_y": gap_y,
+		"half_gap": half_gap,
+		"top": top_root,
+		"bot": bot_root,
+		"guide": null,
+		"tumblers": tumblers,
+		"scored": false,
+	})
+
+
+func _make_saturn_ice_column(height: float, tumblers_out: Array) -> Node3D:
+	## Ch. 7 Saturn: Stacked tumbling faceted ice-ring fragments (cached meshes & materials).
+	var root := Node3D.new()
+	var mats := ["sat_ice_light", "sat_ice_cyan", "sat_ice_champagne", "sat_ice_rim"]
+	var count := clampi(int(round(height / 1.35)), 2, 6)
+	var step := height / float(count)
+	for i in range(count):
+		var frag := MeshInstance3D.new()
+		frag.mesh = _act2_mesh_cache["sat_shard_core" if (i % 2 == 0) else "sat_shard_prism"]
+		var sc := _rng.randf_range(0.76, 1.06)
+		frag.scale = Vector3(sc, clampf(step * 0.72, 0.55, 1.15), sc)
+		frag.position = Vector3(_rng.randf_range(-0.14, 0.14), -height * 0.5 + step * (float(i) + 0.5), 0.0)
+		frag.rotation = Vector3(_rng.randf_range(-0.3, 0.3), _rng.randf_range(0.0, TAU), _rng.randf_range(-0.35, 0.35))
+		frag.material_override = _act2_mat_cache[mats[i % mats.size()]]
+		root.add_child(frag)
+		tumblers_out.append({
+			"node": frag,
+			"sy": _rng.randf_range(0.6, 1.35) * (1.0 if i % 2 == 0 else -1.0),
+			"sz": _rng.randf_range(0.35, 0.85) * (-1.0 if i % 2 == 0 else 1.0),
+		})
+	return root
+
+
 func _spawn_powerup(x_pos: float, forced_kind: String = "") -> void:
 	var kinds := ["aerogel_shield", "nanobot_patch", "gyro_stabilizer", "ion_boost"]
 	var kind: String = forced_kind
@@ -1306,7 +1481,7 @@ func _spawn_set_piece_finale(start_x: float) -> void:
 		_finale_rings.append({"node": ring, "passed": false})
 
 
-func _update_obstacles() -> void:
+func _update_obstacles(delta: float) -> void:
 	var bx := bird.global_position.x
 	var by := bird.global_position.y
 	var bird_r := 0.42
@@ -1316,6 +1491,14 @@ func _update_obstacles() -> void:
 		var ox: float = ob["x"]
 		var gy: float = ob["gap_y"]
 		var hg: float = ob["half_gap"]
+
+		if ob.has("tumblers"):
+			var tumblers: Array = ob["tumblers"]
+			for t_entry in tumblers:
+				var tn: MeshInstance3D = t_entry.get("node")
+				if is_instance_valid(tn):
+					tn.rotation.y += float(t_entry.get("sy", 1.1)) * delta
+					tn.rotation.z += float(t_entry.get("sz", 0.7)) * delta
 
 		if not bool(ob["scored"]) and bx > ox + 0.5:
 			ob["scored"] = true
@@ -2136,6 +2319,196 @@ func _build_space_planetary_environment() -> void:
 	_venus_haze_particles.draw_pass_1 = vpsph
 	_venus_vista.add_child(_venus_haze_particles)
 
+	# --- GALILEAN MOONS (Displayed beside Jupiter during Act II -> Act III Deep-Space Transit) ---
+	_galilean_moons = Node3D.new()
+	_galilean_moons.name = "GalileanMoons"
+	_galilean_moons.visible = false
+	_space_world.add_child(_galilean_moons)
+	var g_specs := [
+		{"r": 1.15, "pos": Vector3(-16.5, 4.2, 6.0), "col": Color(0.96, 0.78, 0.26)},   # Io
+		{"r": 0.95, "pos": Vector3(-23.0, -3.5, 10.5), "col": Color(0.86, 0.94, 0.98)}, # Europa
+		{"r": 1.48, "pos": Vector3(19.5, 6.8, -8.5), "col": Color(0.68, 0.64, 0.58)},   # Ganymede
+		{"r": 1.32, "pos": Vector3(26.0, -5.2, -12.0), "col": Color(0.46, 0.44, 0.42)}, # Callisto
+	]
+	for gspec in g_specs:
+		var gm := MeshInstance3D.new()
+		var gs := SphereMesh.new()
+		gs.radius = float(gspec["r"])
+		gs.height = float(gspec["r"]) * 2.0
+		gs.radial_segments = 14
+		gs.rings = 8
+		gm.mesh = gs
+		gm.position = gspec["pos"]
+		gm.material_override = _make_flat_toon_mat(gspec["col"], 0.42)
+		_galilean_moons.add_child(gm)
+
+	# --- ACT III CH. 6: JUPITER VISTA (Ochre/Cream/Rust Cloud Belts + Lightning + Directional Jet Ribbons) ---
+	_jupiter_vista = Node3D.new()
+	_jupiter_vista.name = "JupiterVista"
+	_jupiter_vista.visible = false
+	_space_world.add_child(_jupiter_vista)
+
+	var j_floor := MeshInstance3D.new()
+	var jfp := PlaneMesh.new()
+	jfp.size = Vector2(240.0, 110.0)
+	j_floor.mesh = jfp
+	j_floor.position = Vector3(0.0, -6.22, -32.0)
+	j_floor.material_override = _make_unshaded_mat(Color(0.36, 0.16, 0.10))
+	_jupiter_vista.add_child(j_floor)
+
+	var jup_specs := [
+		{"z": -42.0, "y": -6.12, "amp": 5.4, "freq": 0.15, "speed": 0.10, "col": Color(0.56, 0.25, 0.16)},
+		{"z": -28.0, "y": -6.10, "amp": 3.8, "freq": 0.20, "speed": 0.20, "col": Color(0.84, 0.56, 0.34)},
+		{"z": -15.0, "y": -6.08, "amp": 2.4, "freq": 0.26, "speed": 0.34, "col": Color(0.95, 0.84, 0.66)},
+	]
+	for jspec in jup_specs:
+		var jmesh := _build_wave_strip_mesh(tile_w, float(jspec["amp"]), float(jspec["freq"]))
+		var jmat := _make_unshaded_mat(jspec["col"])
+		jmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var jtiles: Array[Node3D] = []
+		for t_idx in range(2):
+			var holder := Node3D.new()
+			holder.position = Vector3((float(t_idx) - 0.5) * tile_w, float(jspec["y"]), float(jspec["z"]))
+			var mi := MeshInstance3D.new()
+			mi.mesh = jmesh
+			mi.material_override = jmat
+			holder.add_child(mi)
+			_jupiter_vista.add_child(holder)
+			jtiles.append(holder)
+		_jupiter_layers.append({"tiles": jtiles, "width": tile_w, "speed": float(jspec["speed"])})
+
+	# Upper cream/rust sky cloud belts
+	var j_upper_mat := _make_unshaded_mat(Color(0.76, 0.46, 0.28, 0.82))
+	for i in range(4):
+		var ub := MeshInstance3D.new()
+		var ubox := BoxMesh.new()
+		ubox.size = Vector3(38.0, 1.35, 0.4)
+		ub.mesh = ubox
+		ub.material_override = j_upper_mat
+		ub.position = Vector3(-36.0 + float(i) * 26.0, 5.4 + float(i % 2) * 0.9, -36.0)
+		_jupiter_vista.add_child(ub)
+
+	# Distant cloud-lightning flash panels
+	for i in range(3):
+		var lpanel := MeshInstance3D.new()
+		var lbox := BoxMesh.new()
+		lbox.size = Vector3(14.0, 1.4, 0.2)
+		lpanel.mesh = lbox
+		var lmat := _make_unshaded_mat(Color(1.0, 0.94, 0.76, 0.0))
+		lpanel.material_override = lmat
+		lpanel.position = Vector3(-18.0 + float(i) * 18.0, -1.6 + float(i) * 2.4, -39.0 - float(i) * 1.5)
+		_jupiter_vista.add_child(lpanel)
+		_jupiter_lightning_mats.append(lmat)
+		_jupiter_lightning_timers.append(0.8 + float(i) * 1.35)
+
+	# Alternating directional jet-stream wind ribbons (upper Eastward +X, lower Westward -X)
+	var j_east_mat := _make_unshaded_mat(Color(1.0, 0.92, 0.72, 0.44))
+	var j_west_mat := _make_unshaded_mat(Color(0.96, 0.54, 0.30, 0.44))
+	for i in range(10):
+		var is_east := (i < 5)
+		var jr := MeshInstance3D.new()
+		var jbox := BoxMesh.new()
+		jbox.size = Vector3(_rng.randf_range(5.4, 8.6), 0.065, 0.05)
+		jr.mesh = jbox
+		jr.material_override = j_east_mat if is_east else j_west_mat
+		jr.position = Vector3(
+			_rng.randf_range(-20.0, 24.0),
+			_rng.randf_range(2.0, 5.2) if is_east else _rng.randf_range(-3.6, -0.8),
+			_rng.randf_range(-3.0, 2.2)
+		)
+		_jupiter_vista.add_child(jr)
+		_jupiter_jet_ribbons.append({
+			"node": jr,
+			"dir": 1.0 if is_east else -1.0,
+			"spd": _rng.randf_range(13.0, 18.0),
+		})
+
+	# --- ACT III CH. 7: SATURN VISTA (Pale-Gold Bands + Sweeping Sunlit Ice Rings + Shadow Bands) ---
+	_saturn_vista = Node3D.new()
+	_saturn_vista.name = "SaturnVista"
+	_saturn_vista.visible = false
+	_space_world.add_child(_saturn_vista)
+
+	var s_floor := MeshInstance3D.new()
+	var sfp := PlaneMesh.new()
+	sfp.size = Vector2(240.0, 110.0)
+	s_floor.mesh = sfp
+	s_floor.position = Vector3(0.0, -6.22, -32.0)
+	s_floor.material_override = _make_unshaded_mat(Color(0.56, 0.48, 0.32))
+	_saturn_vista.add_child(s_floor)
+
+	var sat_specs := [
+		{"z": -38.0, "y": -6.14, "amp": 4.2, "freq": 0.16, "speed": 0.10, "col": Color(0.68, 0.58, 0.38)},
+		{"z": -16.0, "y": -6.10, "amp": 2.6, "freq": 0.22, "speed": 0.26, "col": Color(0.92, 0.84, 0.62)},
+	]
+	for sspec in sat_specs:
+		var smesh := _build_wave_strip_mesh(tile_w, float(sspec["amp"]), float(sspec["freq"]))
+		var smat := _make_unshaded_mat(sspec["col"])
+		smat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var stiles: Array[Node3D] = []
+		for t_idx in range(2):
+			var holder := Node3D.new()
+			holder.position = Vector3((float(t_idx) - 0.5) * tile_w, float(sspec["y"]), float(sspec["z"]))
+			var mi := MeshInstance3D.new()
+			mi.mesh = smesh
+			mi.material_override = smat
+			holder.add_child(mi)
+			_saturn_vista.add_child(holder)
+			stiles.append(holder)
+		_saturn_layers.append({"tiles": stiles, "width": tile_w, "speed": float(sspec["speed"])})
+
+	# Sweeping diagonal sunlit ice rings & soft geometric shadow bands across the sky
+	_saturn_sky_rings = Node3D.new()
+	_saturn_sky_rings.position = Vector3(6.0, 4.4, -48.0)
+	_saturn_sky_rings.rotation = Vector3(0.0, 0.0, -0.34)
+	_saturn_vista.add_child(_saturn_sky_rings)
+	var ring_bands := [
+		{"y": -2.2, "h": 1.35, "col": Color(0.96, 0.90, 0.74, 0.72)},
+		{"y": -0.3, "h": 1.95, "col": Color(0.88, 0.94, 1.0, 0.64)},
+		{"y": 1.9, "h": 0.95, "col": Color(0.98, 0.92, 0.76, 0.52)},
+		{"y": 3.2, "h": 0.42, "col": Color(0.82, 0.92, 1.0, 0.36)},
+	]
+	for rband in ring_bands:
+		var rb := MeshInstance3D.new()
+		var rbox := BoxMesh.new()
+		rbox.size = Vector3(170.0, float(rband["h"]), 0.25)
+		rb.mesh = rbox
+		rb.position = Vector3(0.0, float(rband["y"]), 0.0)
+		rb.material_override = _make_unshaded_mat(rband["col"])
+		_saturn_sky_rings.add_child(rb)
+
+	var shadow_mat := _make_unshaded_mat(Color(0.14, 0.16, 0.24, 0.22))
+	for si in range(3):
+		var sb := MeshInstance3D.new()
+		var sbox := BoxMesh.new()
+		sbox.size = Vector3(150.0, 1.15, 0.15)
+		sb.mesh = sbox
+		sb.position = Vector3(4.0, -4.8 + float(si) * 2.1, -34.0)
+		sb.rotation = Vector3(0.0, 0.0, -0.34)
+		sb.material_override = shadow_mat
+		_saturn_vista.add_child(sb)
+
+	_saturn_ice_particles = GPUParticles3D.new()
+	_saturn_ice_particles.amount = 32
+	_saturn_ice_particles.lifetime = 1.5
+	_saturn_ice_particles.emitting = false
+	_saturn_ice_particles.position = Vector3(10.0, 0.5, 1.0)
+	var sproc := ParticleProcessMaterial.new()
+	sproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	sproc.emission_box_extents = Vector3(14.0, 5.5, 4.0)
+	sproc.direction = Vector3(-1.0, -0.08, 0.0).normalized()
+	sproc.spread = 14.0
+	sproc.initial_velocity_min = 6.0
+	sproc.initial_velocity_max = 10.0
+	sproc.gravity = Vector3(0.0, -0.4, 0.0)
+	_saturn_ice_particles.process_material = sproc
+	var spsph := SphereMesh.new()
+	spsph.radius = 0.055
+	spsph.height = 0.11
+	spsph.material = _make_unshaded_mat(Color(0.86, 0.96, 1.0, 0.65))
+	_saturn_ice_particles.draw_pass_1 = spsph
+	_saturn_vista.add_child(_saturn_ice_particles)
+
 	for i in range(12):
 		var cluster := Node3D.new()
 		cluster.position = Vector3(-32.0 + float(i) * 6.4, _rng.randf_range(-4.8, 5.4), _rng.randf_range(-20.0, -7.5))
@@ -2393,6 +2766,35 @@ func _update_space_parallax(delta: float) -> void:
 					dr.position.x = 26.0
 	for layer in _venus_cloud_layers:
 		if _venus_vista == null or not _venus_vista.visible:
+			break
+		_scroll_parallax_layer(layer, scroll, delta)
+	if _galilean_moons and _galilean_moons.visible:
+		_galilean_moons.rotation.y += delta * 0.14
+	for layer in _jupiter_layers:
+		if _jupiter_vista == null or not _jupiter_vista.visible:
+			break
+		_scroll_parallax_layer(layer, scroll, delta)
+	if _jupiter_vista and _jupiter_vista.visible:
+		for jr_entry in _jupiter_jet_ribbons:
+			var jr: MeshInstance3D = jr_entry.get("node")
+			if is_instance_valid(jr) and jr.visible:
+				var jdir: float = float(jr_entry.get("dir", 1.0))
+				var jspd: float = float(jr_entry.get("spd", 15.0))
+				jr.position.x += jdir * jspd * delta
+				if jdir > 0.0 and jr.position.x > 26.0:
+					jr.position.x = -24.0
+				elif jdir < 0.0 and jr.position.x < -24.0:
+					jr.position.x = 26.0
+		for li in range(_jupiter_lightning_mats.size()):
+			_jupiter_lightning_timers[li] -= delta
+			var lmat := _jupiter_lightning_mats[li]
+			if _jupiter_lightning_timers[li] <= 0.0:
+				_jupiter_lightning_timers[li] = _rng.randf_range(1.8, 4.2)
+				lmat.albedo_color.a = 0.62
+			else:
+				lmat.albedo_color.a = maxf(lmat.albedo_color.a - delta * 2.8, 0.0)
+	for layer in _saturn_layers:
+		if _saturn_vista == null or not _saturn_vista.visible:
 			break
 		_scroll_parallax_layer(layer, scroll, delta)
 	for cn in _space_clouds:

@@ -257,6 +257,7 @@ func play_interplanetary_transit(next_planet: Dictionary) -> void:
 	if bird:
 		bird.set_cinematic_mode(true)
 		bird.apply_suit_state(GameState.SuitState.ARMORED_EVA)
+		bird.set_armor_scorch_wear(0.85 if int(next_planet.get("act", 2)) >= 3 else 0.0)
 		bird.set_vacuum_trail_mode(true)
 		bird.global_position = Vector3(-6.0, 2.8, 0.0)
 		bird.set_orbital_boost(true)
@@ -287,6 +288,7 @@ func play_inter_act_transit(act_info: Dictionary, _dest_planet: Dictionary) -> v
 	if bird:
 		bird.set_cinematic_mode(true)
 		bird.apply_suit_state(GameState.SuitState.ARMORED_EVA)
+		bird.set_armor_scorch_wear(0.85 if int(_dest_planet.get("act", 2)) >= 3 else 0.0)
 		bird.set_vacuum_trail_mode(true)
 		bird.global_position = Vector3(-9.0, 1.2, 0.0)
 		bird.rotation = Vector3.ZERO
@@ -335,7 +337,7 @@ func play_reentry_burn(planet: Dictionary) -> void:
 	_skippable = true
 	_skip_hold = 0.0
 	var pid := str(planet.get("id", "mars"))
-	_reentry_peak = 1.38 if pid == "venus" else 1.15
+	_reentry_peak = 1.38 if pid == "venus" else (1.32 if pid == "jupiter" else 1.15)
 	if bird:
 		bird.set_cinematic_mode(true)
 		bird.global_position = Vector3(-14.0, 6.6, 0.0)

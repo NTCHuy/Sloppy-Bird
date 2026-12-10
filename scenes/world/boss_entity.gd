@@ -95,7 +95,7 @@ func step_boss(delta: float, bird: SloppyBird, camera: Camera3D = null) -> void:
 	if not active:
 		return
 
-	var is_rebalanced := boss_id in ["dust_devil_colossus", "sulfuric_super_cell"]
+	var is_rebalanced := boss_id in ["dust_devil_colossus", "sulfuric_super_cell", "great_red_spot", "cryovolcano_geyser"]
 	var max_concurrent := (1 if current_phase == 1 else 2) if is_rebalanced else 4
 
 	_hazard_timer -= delta
@@ -135,9 +135,11 @@ func collect_visor_overlay_data(camera: Camera3D) -> Dictionary:
 		out["boss_screen"] = camera.unproject_position(b_pos)
 	var tgs: Array[Dictionary] = []
 	for tg in _telegraphs:
-		var from_w := Vector3(global_position.x - 1.6, float(tg["y"]), 0.0)
+		var tx: float = float(tg.get("x", global_position.x - 1.6)) if bool(tg.get("fixed_x", false)) else (global_position.x - 1.6)
+		var from_w := Vector3(tx, float(tg["y"]), 0.0)
 		var v: Vector2 = tg["vel"]
-		var to_w := from_w + Vector3(v.x * 1.1, v.y * 1.1, 0.0)
+		var proj_t := 1.4 if bool(tg.get("fixed_x", false)) else 1.1
+		var to_w := from_w + Vector3(v.x * proj_t, v.y * proj_t, 0.0)
 		if not camera.is_position_behind(from_w) and not camera.is_position_behind(to_w):
 			tgs.append({
 				"from": camera.unproject_position(from_w),
@@ -180,25 +182,24 @@ func _build_cached_assets() -> void:
 			h_mat.emission = Color(1.0, 0.82, 0.28)
 			h_mat.emission_energy_multiplier = 1.2
 		"great_red_spot":
-			var torus := TorusMesh.new()
-			torus.inner_radius = 0.45
-			torus.outer_radius = 0.85
-			_hazard_mesh = torus
-			h_mat.albedo_color = Color(0.90, 0.32, 0.18)
+			var bolt := BoxMesh.new()
+			bolt.size = Vector3(1.85, 0.34, 0.34)
+			_hazard_mesh = bolt
+			h_mat.albedo_color = Color(1.0, 0.86, 0.38)
 			h_mat.emission_enabled = true
-			h_mat.emission = Color(1.0, 0.42, 0.22)
-			h_mat.emission_energy_multiplier = 0.9
+			h_mat.emission = Color(1.0, 0.42, 0.16)
+			h_mat.emission_energy_multiplier = 1.6
 		"cryovolcano_geyser":
 			var cone := CylinderMesh.new()
-			cone.top_radius = 0.06
-			cone.bottom_radius = 0.62
-			cone.height = 2.0
+			cone.top_radius = 0.12
+			cone.bottom_radius = 0.56
+			cone.height = 2.2
 			cone.radial_segments = 10
 			_hazard_mesh = cone
-			h_mat.albedo_color = Color(0.75, 0.95, 1.0)
+			h_mat.albedo_color = Color(0.76, 0.96, 1.0)
 			h_mat.emission_enabled = true
-			h_mat.emission = Color(0.55, 0.92, 1.0)
-			h_mat.emission_energy_multiplier = 1.1
+			h_mat.emission = Color(0.45, 0.90, 1.0)
+			h_mat.emission_energy_multiplier = 1.35
 		_:
 			var shard := PrismMesh.new()
 			shard.size = Vector3(1.4, 0.65, 0.65)
@@ -227,7 +228,7 @@ func _build_cached_assets() -> void:
 	_telegraph_mesh.rings = 6
 	_telegraph_mat = StandardMaterial3D.new()
 	_telegraph_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_telegraph_mat.albedo_color = Color(1.0, 0.66, 0.24)
+	_telegraph_mat.albedo_color = Color(0.42, 0.94, 1.0) if boss_id == "cryovolcano_geyser" else Color(1.0, 0.66, 0.24)
 
 
 func _pick_fair_y(bird: SloppyBird) -> float:
@@ -255,6 +256,9 @@ func _queue_hazard_telegraph(bird: SloppyBird) -> void:
 	var vy := 0.0
 	var radius := 0.72
 	var start_y := _pick_fair_y(bird)
+	var start_x := global_position.x - 1.6
+	var fixed_x := false
+	var spin := true
 
 	match boss_id:
 		"dust_devil_colossus":
@@ -265,13 +269,32 @@ func _queue_hazard_telegraph(bird: SloppyBird) -> void:
 			vy = _rng.randf_range(-0.55, 0.55)
 			radius = 0.68
 		"great_red_spot":
-			vx = -7.6 - float(current_phase) * 1.2
-			radius = 0.86
+			vx = -4.3 - float(current_phase) * 0.55
+			radius = 0.68
+			spin = false
 		"cryovolcano_geyser":
-			start_y = -5.2
-			vy = 4.6 + float(current_phase) * 0.7
-			vx = -4.2
-			radius = 0.82
+			fixed_x = true
+			start_x = bird.global_position.x + _rng.randf_range(8.5, 13.0)
+			for _try in range(4):
+				var x_busy := false
+				for tg in _telegraphs:
+					if absf(float(tg.get("x", 0.0)) - start_x) < 4.2:
+						x_busy = true
+						break
+				if not x_busy:
+					for h in _hazards:
+						var hn: MeshInstance3D = h["node"]
+						if is_instance_valid(hn) and absf(hn.global_position.x - start_x) < 4.2:
+							x_busy = true
+							break
+				if not x_busy:
+					break
+				start_x = bird.global_position.x + _rng.randf_range(8.5, 13.8)
+			start_y = -5.4
+			vy = 4.2 + float(current_phase) * 0.55
+			vx = -1.0
+			radius = 0.72
+			spin = false
 		_:
 			vx = -8.4 - float(current_phase) * 1.3
 			radius = 0.76
@@ -281,10 +304,13 @@ func _queue_hazard_telegraph(bird: SloppyBird) -> void:
 	muzzle.material_override = _telegraph_mat
 	muzzle.top_level = true
 	add_child(muzzle)
-	muzzle.global_position = Vector3(global_position.x - 1.6, start_y, 0.0)
+	muzzle.global_position = Vector3(start_x, start_y, 0.0)
 	_telegraphs.append({
 		"time_left": TELEGRAPH_DURATION,
 		"duration": TELEGRAPH_DURATION,
+		"x": start_x,
+		"fixed_x": fixed_x,
+		"spin": spin,
 		"y": start_y,
 		"vel": Vector2(vx, vy),
 		"radius": radius,
@@ -300,7 +326,8 @@ func _update_telegraphs(delta: float) -> void:
 		var muzzle: MeshInstance3D = tg["muzzle"]
 		if is_instance_valid(muzzle):
 			var p := 1.0 - clampf(float(tg["time_left"]) / float(tg["duration"]), 0.0, 1.0)
-			muzzle.global_position = Vector3(global_position.x - 1.6, float(tg["y"]), 0.0)
+			var mx: float = float(tg.get("x", global_position.x - 1.6)) if bool(tg.get("fixed_x", false)) else (global_position.x - 1.6)
+			muzzle.global_position = Vector3(mx, float(tg["y"]), 0.0)
 			var s := 0.45 + p * 0.85 + sin(_time * 28.0) * 0.10
 			muzzle.scale = Vector3(s, s, s)
 		if float(tg["time_left"]) <= 0.0:
@@ -317,11 +344,13 @@ func _launch_telegraphed_hazard(tg: Dictionary) -> void:
 	h_node.material_override = _hazard_mat
 	h_node.top_level = true
 	add_child(h_node)
-	h_node.global_position = Vector3(global_position.x - 1.6, float(tg["y"]), 0.0)
+	var hx: float = float(tg.get("x", global_position.x - 1.6)) if bool(tg.get("fixed_x", false)) else (global_position.x - 1.6)
+	h_node.global_position = Vector3(hx, float(tg["y"]), 0.0)
 	_hazards.append({
 		"node": h_node,
 		"vel": tg["vel"],
 		"radius": float(tg["radius"]),
+		"spin": bool(tg.get("spin", true)),
 	})
 
 
@@ -355,7 +384,8 @@ func _update_hazards(delta: float, bird: SloppyBird) -> void:
 		var v: Vector2 = h["vel"]
 		n.global_position.x += v.x * delta
 		n.global_position.y += v.y * delta
-		n.rotation.z += delta * 2.5
+		if bool(h.get("spin", true)):
+			n.rotation.z += delta * 2.5
 
 		var d := Vector2(n.global_position.x - bird.global_position.x, n.global_position.y - bird.global_position.y).length()
 		if d < float(h["radius"]) + 0.46:

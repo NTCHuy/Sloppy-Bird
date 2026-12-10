@@ -80,6 +80,8 @@ var _left_wing_pivot: Node3D
 var _right_wing_pivot: Node3D
 var _suit_root: Node3D
 var _eva_armor_root: Node3D
+var _eva_metal_mat: StandardMaterial3D
+var _eva_gold_mat: StandardMaterial3D
 var _left_wing_guard: MeshInstance3D
 var _right_wing_guard: MeshInstance3D
 var _visor_mesh: MeshInstance3D
@@ -124,6 +126,7 @@ func configure_for_planet(planet_data: Dictionary, _suit_tier: int = 0) -> void:
 
 	var pid := str(planet.get("id", "earth"))
 	apply_suit_state(GameState.get_suit_state_for_planet(pid))
+	set_armor_scorch_wear(0.75 if int(planet.get("act", 1)) >= 3 else 0.0)
 
 	if _plasma_mat:
 		_plasma_mat.set_shader_parameter("core_color", planet.get("plasma_core", Color(1.0, 0.92, 0.7)))
@@ -197,6 +200,15 @@ func set_trail_enabled(enabled: bool) -> void:
 	if enabled and not _trail_enabled and _trail_fade <= 0.01:
 		_reset_ribbon()
 	_trail_enabled = enabled
+
+
+func set_armor_scorch_wear(amount: float) -> void:
+	var w := clampf(amount, 0.0, 1.0)
+	if _eva_metal_mat:
+		_eva_metal_mat.albedo_color = Color(0.76, 0.80, 0.86).lerp(Color(0.58, 0.52, 0.48), w)
+		_eva_metal_mat.roughness = lerpf(0.32, 0.46, w)
+	if _eva_gold_mat:
+		_eva_gold_mat.albedo_color = Color(0.96, 0.78, 0.30).lerp(Color(0.84, 0.60, 0.24), w)
 
 
 func set_iasa_piece_visibility(poncho: bool, pack: bool, visor: bool) -> void:
@@ -905,6 +917,7 @@ func _build_procedural_rig() -> void:
 	metal_mat.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
 	metal_mat.rim_enabled = true
 	metal_mat.rim = 0.45
+	_eva_metal_mat = metal_mat
 
 	var gold_trim_mat := StandardMaterial3D.new()
 	gold_trim_mat.albedo_color = Color(0.96, 0.78, 0.30)
@@ -913,6 +926,7 @@ func _build_procedural_rig() -> void:
 	gold_trim_mat.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
 	gold_trim_mat.rim_enabled = true
 	gold_trim_mat.rim = 0.55
+	_eva_gold_mat = gold_trim_mat
 
 	# Form-fitting curved dorsal & ventral titanium plates
 	var dorsal_plate := MeshInstance3D.new()
