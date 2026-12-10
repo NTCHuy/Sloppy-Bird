@@ -1,0 +1,28 @@
+# Godot 4 generated cache & import artifacts
+.godot/
+
+# Exported binaries & packages
+builds/
+build/
+*.apk
+*.aab
+*.exe
+*.pck
+*.x86_64
+*.tar.gz
+*.zip
+
+# Signing & secrets
+*.keystore
+*.jks
+
+# OS & editor temporary files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~
+*.tmp
+.vscode/
+.idea/

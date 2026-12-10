@@ -1,0 +1,84 @@
+# Sloppy Bird
+
+[![Release](https://img.shields.io/github/v/release/ntchuy/sloppy-bird?color=4CE8FF&label=Release)](https://github.com/ntchuy/sloppy-bird/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-F5B841.svg)](LICENSE)
+[![Godot 4.3](https://img.shields.io/badge/Godot-4.3%20(Vulkan%20Mobile)-478CBF?logo=godot-engine&logoColor=white)](https://godotengine.org/)
+
+An educational Solar System flight adventure built in **Godot 4.3** (GDScript), blending vibrant flat-vector-in-3D cel-toon visuals, wordless *Sky: Children of the Light*-inspired emotional storytelling, true planetary physics, and procedural synthesized audio.
+
+- **Play in Browser (GitHub Pages):** https://ntchuy.github.io/sloppy-bird/
+- **Download Binaries (Android APK, Windows, Linux):** https://github.com/ntchuy/sloppy-bird/releases
+
+---
+
+## Features
+
+- **Unified 2D-Gameplay-in-3D-World Rig:** Crisp side-scrolling flight locked to `Z = 0` that smoothly transitions into 3D orbital escapes, lunar retro-descents, hypersonic atmospheric re-entry burns, and boss sweeps.
+- **Equipment-Gated SpaceX-Adapted Telemetry HUD:**
+  - In **Bare Wings** (Act I & bare Earth Freeplay), only the lower-center score and `HI-SCORE` are shown.
+  - Once equipped with the **IASA Flight Visor / Armored EVA**, the HUD unlocks true 180° half-circle `SPEED` (`KM/H`) and `ALTITUDE` (`KM`) gauges, a clean stage progress arc, borderless `G / WT / PRESS / HULL / SYS` telemetry, and curved focal visor arcs.
+- **Visceral Physical Wind Gusts & Power-Ups:** Active crosswind corridors apply physical deceleration, 3D pitch/roll turbulence wobble, trailing vortex particles, 3-axis trauma camera shake, and roaring wind audio—counterable with rapid rhythmic flaps or **Gyroscope Stabilizer (`GYRO • WIND LOCK`)**, alongside **Aerogel Thermal Shield (`HEAT` / `CRYO`)**, **Ion Boost**, and **Nanobot Hull Patch**.
+- **Story Mode (Acts I–III Playable) + Coming Soon Roadmap:**
+  - **Act I — Bare Wings:** Earth Coastal Cliffs, Stratospheric Gale, and the 5-beat IASA Aerospace Tower cutscene.
+  - **Act II — Cradle of Gravity:** Moon, Mars, and Venus.
+  - **Act III — Lords of the Storm:** Jupiter, Saturn, and The Ice Giants (Uranus & Neptune) culminating at **IASA-Voyager**.
+  - **Acts IV–Final (`COMING SOON`):** *The Golden Plaque* (Kuiper Belt), *The Stellar Graveyard*, and *Event Horizon*.
+- **Earth Freeplay Mode (6 Endless Biomes):** Endless procedural flight cycling through **Rural & Farmland**, **Coastal & Archipelago**, **Suburban & Industrial**, **Skyscraper Metropolitan**, **Dense Forests & Mountains**, and **Desert & Canyons** with persistent per-world and Freeplay high scores (`user://save_data.cfg`).
+
+---
+
+## Playable Worlds & Physics Constants
+
+| Ch. | World | Gravity ($g$) | Pressure | Ambient Thermal | Signature Mechanics & Boss |
+| :-: | :--- | :---: | :---: | :---: | :--- |
+| **1** | **Earth — Coastal Cliffs** | `9.81 m/s²` | `1.0 atm` | Neutral | Buoyant sea-level lift, coastal updrafts, 5-layer parallax coast |
+| **2** | **Earth — Stratospheric Gale** | `9.81 m/s²` | `1.0 atm` | Neutral | Storm shear layers, slanted rain, IASA Wind-Tunnel 3D climax |
+| **3** | **Moon** | `1.62 m/s²` | `0 atm` | Neutral | Airless vacuum inertia, cold-gas RCS puffs, `2.7x` wide spire spacing |
+| **4** | **Mars** | `3.72 m/s²` | `0.006 atm` | Neutral | Thin $\text{CO}_2$ lift, canyon dust eddies, **Dust Devil Colossus** |
+| **5** | **Venus** | `8.87 m/s²` | `92 atm` | Extreme Heat (`HEAT`) | Dense supercritical drag, convective dive heat, **Sulfuric Super-Cell** |
+| **6** | **Jupiter** | `24.79 m/s²` | `2.4 atm` | Neutral | Crushing `2.53 g` pull, opposing jet-stream bands, **Great Red Spot Leviathan** |
+| **7** | **Saturn** | `10.44 m/s²` | `1.4 atm` | Cryo Cold (`CRYO`) | Sweeping sunlit ice rings, tumbling ring shards, **Cryovolcano Geyser** |
+| **8** | **Uranus → Neptune** | `8.69 → 11.15 m/s²` | `1.3 → 1.5 atm` | Cryo Cold (`CRYO`) | Tilted methane crosswinds → supersonic cobalt twilight, **Great Dark Spot Vortex** |
+
+---
+
+## Controls
+
+| Action | Mobile / Touch | Desktop (Keyboard / Mouse) |
+| :--- | :--- | :--- |
+| **Flap / RCS Up** | Tap screen (right side on Moon) | `Space` / `W` / `Up Arrow` / `Left Click` |
+| **RCS Counter-Thrust** | Tap left side of screen (Moon) | `A` / `Left Arrow` |
+| **Hold to Skip Cutscene** | Hold anywhere on screen | Hold `Space` / `Enter` / `Left Click` |
+| **Pause / Logbook** | Top-right `II` button | `Esc` / `P` |
+| **Dev Chapter Unlock** | — | `F12` (toggles all chapters in Chapter Select) |
+
+---
+
+## Graphics Presets
+
+Accessible from the Title Screen gear icon or Pause menu (`user://settings.cfg`):
+
+- **Low:** `0.65x` 3D render scale, MSAA off, Glow off, `0.35x` particles, `60 FPS` (or `30 FPS` battery saver) — tuned for mid-range mobile GPUs (e.g. Adreno 610 / Redmi Note 13).
+- **Medium (Default on Mobile):** `0.80x` 3D render scale, MSAA off, Low Glow, `0.65x` particles.
+- **High:** `1.00x` native render scale, `2x` MSAA, full Glow, `1.00x` particles.
+
+---
+
+## Running & Building Locally
+
+1. Install **Godot 4.3** (Standard, GDScript).
+2. Clone the repository and open `project.godot` in Godot 4.3, or run directly from CLI:
+   ```bash
+   godot --path .
+   ```
+3. To validate scripts headless without opening the editor:
+   ```bash
+   godot --headless --path . --check-only --quit
+   ```
+4. Multi-platform export presets (`Android Normal`, `Android Debug`, `Windows Desktop`, `Linux`, and single-threaded `Web`) are preconfigured in [`export_presets.cfg`](export_presets.cfg) and automated via [`.github/workflows/release.yml`](.github/workflows/release.yml).
+
+---
+
+## License
+
+Released under the **MIT License** — see [`LICENSE`](LICENSE) for details.
