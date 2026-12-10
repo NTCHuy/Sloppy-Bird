@@ -196,6 +196,10 @@ var _fp_mid_mat: StandardMaterial3D
 var _fp_floor_mat: StandardMaterial3D
 var _fp_cloud_mat: StandardMaterial3D
 var _fp_layers: Array[Dictionary] = []
+var _fp_mid_ridge_tiles: Array[Node3D] = []
+var _fp_city_skyline: Node3D
+var _fp_city_tiles: Array[Node3D] = []
+var _fp_city_blend: float = 0.0
 var _fp_clouds: Array[Node3D] = []
 var _fp_sky_top: Color = Color(0.18, 0.50, 0.84)
 var _fp_sky_mid: Color = Color(0.50, 0.80, 0.92)
@@ -3657,7 +3661,54 @@ func _build_freeplay_environment() -> void:
 			holder.add_child(mi)
 			_freeplay_backdrop.add_child(holder)
 			tiles.append(holder)
+			if float(sp["z"]) > -25.0:
+				_fp_mid_ridge_tiles.append(holder)
 		_fp_layers.append({"tiles": tiles, "width": tile_w, "speed": float(sp["speed"])})
+
+	# Distinct Skyscraper Silhouette Parallax Layer (visible in Skyscraper Metropolitan biome)
+	_fp_city_skyline = Node3D.new()
+	_fp_city_skyline.name = "FreeplayCitySkyline"
+	_fp_city_skyline.position = Vector3(0.0, -16.0, -20.5)
+	_fp_city_skyline.visible = false
+	_freeplay_backdrop.add_child(_fp_city_skyline)
+	var city_mat_a := _make_unshaded_mat(Color(0.11, 0.16, 0.30))
+	var city_mat_b := _make_unshaded_mat(Color(0.16, 0.23, 0.40))
+	var win_warm := _make_unshaded_mat(Color(1.0, 0.86, 0.48, 0.90))
+	var win_cyan := _make_unshaded_mat(Color(0.55, 0.92, 1.0, 0.80))
+	for t_idx in range(2):
+		var c_holder := Node3D.new()
+		c_holder.position = Vector3((float(t_idx) - 0.5) * tile_w, 0.0, 0.0)
+		for bi in range(18):
+			var bw := _rng.randf_range(2.4, 5.0)
+			var bh := _rng.randf_range(4.6, 13.6)
+			var bx := -tile_w * 0.5 + (float(bi) + 0.5) * (tile_w / 18.0) + _rng.randf_range(-0.6, 0.6)
+			var bz := -1.8 if (bi % 2 == 0) else 0.4
+			var bldg := MeshInstance3D.new()
+			bldg.mesh = _act2_mesh_cache["fp_box_unit"]
+			bldg.scale = Vector3(bw, bh, 1.4)
+			bldg.position = Vector3(bx, bh * 0.5, bz)
+			bldg.material_override = city_mat_a if (bi % 2 == 0) else city_mat_b
+			c_holder.add_child(bldg)
+
+			if bh >= 9.5:
+				var spire := MeshInstance3D.new()
+				spire.mesh = _act2_mesh_cache["fp_box_unit"]
+				spire.scale = Vector3(0.18, _rng.randf_range(1.6, 3.0), 0.18)
+				spire.position = Vector3(bx, bh + spire.scale.y * 0.5, bz)
+				spire.material_override = city_mat_b
+				c_holder.add_child(spire)
+
+			# Small warm / cyan lit window rectangles along building facade
+			var rows := clampi(int(floor(bh / 2.2)), 2, 5)
+			for wr in range(rows):
+				var w_strip := MeshInstance3D.new()
+				w_strip.mesh = _act2_mesh_cache["fp_box_unit"]
+				w_strip.scale = Vector3(bw * 0.56, 0.24, 0.08)
+				w_strip.position = Vector3(bx, 1.6 + float(wr) * 1.9, bz + 0.74)
+				w_strip.material_override = win_warm if ((bi + wr) % 3 != 0) else win_cyan
+				c_holder.add_child(w_strip)
+		_fp_city_skyline.add_child(c_holder)
+		_fp_city_tiles.append(c_holder)
 
 	_fp_cloud_mat = _make_unshaded_mat(Color(1.0, 0.98, 0.92, 0.88))
 	for i in range(8):
@@ -3688,6 +3739,13 @@ func _apply_freeplay_palette_immediate(idx: int) -> void:
 		_fp_floor_mat.albedo_color = b["floor_col"]
 	if _fp_cloud_mat:
 		_fp_cloud_mat.albedo_color = b["cloud_col"]
+	_fp_city_blend = 1.0 if idx == 3 else 0.0
+	if _fp_city_skyline:
+		_fp_city_skyline.visible = (_fp_city_blend > 0.01)
+		_fp_city_skyline.position.y = lerpf(-16.0, -6.2, _fp_city_blend)
+	for mt in _fp_mid_ridge_tiles:
+		if is_instance_valid(mt):
+			mt.position.y = lerpf(-6.2, -13.5, _fp_city_blend)
 
 
 func _blend_freeplay_sky(delta: float) -> void:
@@ -3704,6 +3762,14 @@ func _blend_freeplay_sky(delta: float) -> void:
 		_fp_floor_mat.albedo_color = _fp_floor_mat.albedo_color.lerp(b["floor_col"], k)
 	if _fp_cloud_mat:
 		_fp_cloud_mat.albedo_color = _fp_cloud_mat.albedo_color.lerp(b["cloud_col"], k)
+	var target_city := 1.0 if (_freeplay_biome_idx == 3) else 0.0
+	_fp_city_blend = lerpf(_fp_city_blend, target_city, clampf(delta * 1.6, 0.0, 1.0))
+	if _fp_city_skyline:
+		_fp_city_skyline.visible = (_fp_city_blend > 0.01)
+		_fp_city_skyline.position.y = lerpf(-16.0, -6.2, _fp_city_blend)
+	for mt in _fp_mid_ridge_tiles:
+		if is_instance_valid(mt):
+			mt.position.y = lerpf(-6.2, -13.5, _fp_city_blend)
 	var env := world_env.environment
 	if env and env.sky and env.sky.sky_material is ShaderMaterial:
 		var sm := env.sky.sky_material as ShaderMaterial
@@ -3718,6 +3784,11 @@ func _update_freeplay_parallax(delta: float) -> void:
 	bird.effective_scroll_speed = scroll
 	for layer in _fp_layers:
 		_scroll_parallax_layer(layer, scroll, delta)
+	if _fp_city_skyline and _fp_city_skyline.visible:
+		for ctile in _fp_city_tiles:
+			ctile.position.x -= scroll * 0.26 * delta
+			if ctile.position.x < -96.0:
+				ctile.position.x += 192.0
 	for cn in _fp_clouds:
 		cn.position.x -= scroll * 0.08 * delta
 		if cn.position.x < -46.0:

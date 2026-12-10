@@ -23,7 +23,10 @@ class _VisorCanvas extends Control:
 	var gravity: float = 1.62
 	var weight_kg: float = 1.7
 	var pressure_atm: float = 0.0
-	var speed_kmh: float = 280.0
+	var speed_kmh: float = 52.0
+	var target_speed_kmh: float = 52.0
+	var speed_max_kmh: float = 120.0
+	var target_speed_max_kmh: float = 120.0
 	var altitude_km: float = 6.2
 	var heat: float = 0.0
 	var thermal_mode: String = "none"
@@ -66,6 +69,8 @@ class _VisorCanvas extends Control:
 	func step_spring(delta: float) -> void:
 		anim_time += delta
 		mission_elapsed += delta
+		speed_kmh = lerpf(speed_kmh, target_speed_kmh, clampf(delta * 8.0, 0.0, 1.0))
+		speed_max_kmh = lerpf(speed_max_kmh, target_speed_max_kmh, clampf(delta * 5.0, 0.0, 1.0))
 		if callout_timer > 0.0:
 			callout_timer = maxf(callout_timer - delta, 0.0)
 		if saturation_pulse > 0.0:
@@ -96,8 +101,9 @@ class _VisorCanvas extends Control:
 		var hud_col := Color(base_col.r, base_col.g, base_col.b, 0.68)
 		var dim_col := Color(base_col.r, base_col.g, base_col.b, 0.22)
 		var font := ThemeDB.fallback_font
+		var is_bare := (GameState.equipment_tier == "bare")
 
-		if show_iasa_visor:
+		if show_iasa_visor and not is_bare:
 			# 1. Peripheral Visor Frame: curved corner brackets & subtle lens curvature arcs
 			var pad := 16.0
 			var brk := 26.0
@@ -220,93 +226,112 @@ class _VisorCanvas extends Control:
 			_draw_text_shadow(font, Vector2(box_r.position.x + 26.0, box_r.position.y + 19.0), "CRITICAL CROSSWIND", 14, alert_col)
 
 	func _draw_spacex_telemetry_hud(vp: Vector2, font: Font, base_col: Color, hud_col: Color, dim_col: Color) -> void:
-		var bar_h := 112.0
-		var bar_y := vp.y - bar_h
-		draw_rect(Rect2(Vector2(0.0, bar_y), Vector2(vp.x, bar_h)), Color(0.03, 0.05, 0.09, 0.66), true)
-		draw_line(Vector2(18.0, bar_y), Vector2(vp.x - 18.0, bar_y), Color(base_col.r, base_col.g, base_col.b, 0.35), 1.4, true)
+		var is_bare := (GameState.equipment_tier == "bare")
 
-		# Top-Left Compact World + HI-SCORE Badge
-		var hi_txt := "HI-SCORE: %04d" % hi_score
-		var hdr_txt := "%s  ·  %s" % [("EARTH FREEPLAY" if is_freeplay else planet_name), hi_txt]
+		# 1. Subtle 70px soft bottom vignette gradient (alpha 0.0 -> 0.28, zero intrusive dark bar)
+		var vig_top := vp.y - 70.0
+		var vig_pts := PackedVector2Array([
+			Vector2(0.0, vig_top),
+			Vector2(vp.x, vig_top),
+			Vector2(vp.x, vp.y),
+			Vector2(0.0, vp.y),
+		])
+		var vig_cols := PackedColorArray([
+			Color(0.02, 0.04, 0.08, 0.0),
+			Color(0.02, 0.04, 0.08, 0.0),
+			Color(0.02, 0.04, 0.08, 0.28),
+			Color(0.02, 0.04, 0.08, 0.28),
+		])
+		draw_polygon(vig_pts, vig_cols)
+
+		# 2. Lower-Center Massive Score & HI-SCORE (Always Visible in Bare & Suited Modes)
+		var center_x := vp.x * 0.5
+		var score_str := "%04d" % score
+		var score_w := font.get_string_size(score_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 36).x
+		_draw_text_shadow(font, Vector2(center_x - score_w * 0.5, vp.y - 34.0), score_str, 36, Color(0.98, 0.99, 1.0, 0.98))
+
+		var hi_str := "HI %04d" % hi_score
+		var hi_w := font.get_string_size(hi_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+		_draw_text_shadow(font, Vector2(center_x - hi_w * 0.5, vp.y - 14.0), hi_str, 11, Color(0.76, 0.92, 1.0, 0.84))
+
+		# Strict equipment gating: in bare mode, hide all IASA instruments & telemetry
+		if is_bare:
+			return
+
+		# Top-Left Compact World + HI-SCORE Header (Suited Mode)
+		var hdr_txt := "%s  ·  HI %04d" % [("EARTH FREEPLAY" if is_freeplay else planet_name), hi_score]
 		_draw_text_shadow(font, Vector2(26.0, 32.0), hdr_txt, 14, Color(0.92, 0.96, 1.0, 0.90))
 		if in_boss and not boss_name.is_empty():
 			_draw_text_shadow(font, Vector2(26.0, 52.0), "%s · P%d" % [boss_name.to_upper(), boss_phase], 11, Color(1.0, 0.76, 0.32, 0.90))
 		elif is_freeplay:
 			_draw_text_shadow(font, Vector2(26.0, 52.0), "%s · %d M" % [freeplay_biome_name.to_upper(), freeplay_distance_m], 11, Color(0.55, 0.92, 1.0, 0.88))
 
-		# Left Circular Gauges: SPEED (km/h) and ALTITUDE (km)
-		var dial_y := vp.y - 54.0
-		var spd_c := Vector2(68.0, dial_y)
-		var alt_c := Vector2(162.0, dial_y)
-		_draw_dial_gauge(font, spd_c, 36.0, clampf(speed_kmh / 520.0, 0.0, 1.0), "%d" % int(round(speed_kmh)), "KM/H", "SPEED", Color(0.32, 0.92, 1.0), dim_col)
-		_draw_dial_gauge(font, alt_c, 36.0, clampf(altitude_km / 24.0, 0.0, 1.0), "%.1f" % altitude_km, "KM", "ALTITUDE", Color(0.45, 0.96, 0.78), dim_col)
+		# 3. Left True 180-degree Half-Circle Gauges (Upper semi-circles PI -> TAU)
+		var baseline_y := vp.y - 24.0
+		var spd_c := Vector2(68.0, baseline_y)
+		var alt_c := Vector2(170.0, baseline_y)
+		var spd_ratio := clampf(speed_kmh / maxf(speed_max_kmh, 60.0), 0.0, 1.0)
+		_draw_half_dome_gauge(font, spd_c, 42.0, spd_ratio, "%d" % int(round(speed_kmh)), "KM/H", "SPEED", Color(0.32, 0.92, 1.0))
+		_draw_half_dome_gauge(font, alt_c, 42.0, clampf(altitude_km / 24.0, 0.0, 1.0), "%.1f" % altitude_km, "KM", "ALTITUDE", Color(0.45, 0.96, 0.78))
 
-		# Lower-Center Massive Score, Mission Clock & Curved Trajectory Timeline Arc
-		var center_x := vp.x * 0.5
-		var score_str := "SCORE: %04d" % score
-		var score_w := font.get_string_size(score_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x
-		_draw_text_shadow(font, Vector2(center_x - score_w * 0.5, bar_y + 34.0), score_str, 30, Color(0.98, 0.99, 1.0, 0.98))
-
-		var mins := int(mission_elapsed) / 60
-		var secs := int(mission_elapsed) % 60
-		var sub_str := "T+%02d:%02d  ·  HI %04d" % [mins, secs, hi_score]
-		var sub_w := font.get_string_size(sub_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
-		_draw_text_shadow(font, Vector2(center_x - sub_w * 0.5, bar_y + 52.0), sub_str, 12, Color(0.68, 0.88, 1.0, 0.86))
-
-		# Curved Trajectory Timeline Arc along bottom center
-		var arc_span := clampf(vp.x - 450.0, 220.0, 440.0)
-		var arc_r := 320.0
-		var arc_center := Vector2(center_x, vp.y + arc_r - 34.0)
-		var half_ang := clampf((arc_span * 0.5) / arc_r, 0.25, 0.65)
+		# 4. Slim Curved Trajectory Arc Framing Lower-Center Score (Zero dark fill)
+		var arc_span := clampf(vp.x - 460.0, 210.0, 420.0)
+		var arc_r := 340.0
+		var arc_center := Vector2(center_x, vp.y + arc_r - 78.0)
+		var half_ang := clampf((arc_span * 0.5) / arc_r, 0.24, 0.62)
 		var a_start := -PI * 0.5 - half_ang
 		var a_end := -PI * 0.5 + half_ang
-		draw_arc(arc_center, arc_r, a_start, a_end, 28, dim_col, 2.4, true)
+		var slim_col := Color(base_col.r, base_col.g, base_col.b, 0.35)
+		draw_arc(arc_center, arc_r, a_start, a_end, 28, slim_col, 1.8, true)
 		var prog := (float(freeplay_biome_idx) / 5.0) if is_freeplay else clampf(stage_progress, 0.0, 1.0)
 		if prog > 0.01:
-			draw_arc(arc_center, arc_r, a_start, lerpf(a_start, a_end, prog), 24, hud_col, 3.0, true)
-		var nodes := ["RURAL", "COAST", "SUBURB", "METRO", "FOREST", "DESERT"] if is_freeplay else ["LIFTOFF", "MAX-Q", "ORBIT", "BOSS", "STATIONED"]
+			draw_arc(arc_center, arc_r, a_start, lerpf(a_start, a_end, prog), 24, Color(0.95, 0.98, 1.0, 0.86), 2.4, true)
+		var nodes := ["RURAL", "COAST", "SUBURB", "METRO", "FOREST", "DESERT"] if is_freeplay else ["LIFTOFF", "MAX-Q", "ORBIT", "BOSS"]
 		for ni in range(nodes.size()):
 			var nt := float(ni) / float(nodes.size() - 1)
 			var na := lerpf(a_start, a_end, nt)
 			var np := arc_center + Vector2(cos(na), sin(na)) * arc_r
 			var active_node := (ni == freeplay_biome_idx) if is_freeplay else (prog >= nt - 0.05)
-			draw_circle(np, 3.5 if active_node else 2.5, Color(0.45, 0.96, 1.0, 0.95) if active_node else Color(0.55, 0.68, 0.82, 0.50))
+			draw_circle(np, 3.0 if active_node else 2.2, Color(0.95, 0.98, 1.0, 0.95) if active_node else Color(0.75, 0.88, 1.0, 0.48))
 			var lbl: String = nodes[ni]
-			var lw := font.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
-			_draw_text_shadow(font, np + Vector2(-lw * 0.5, 13.0), lbl, 9, Color(0.95, 0.98, 1.0, 0.92 if active_node else 0.52))
+			var lw := font.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 8).x
+			_draw_text_shadow(font, np + Vector2(-lw * 0.5, -6.0), lbl, 8, Color(0.95, 0.98, 1.0, 0.90 if active_node else 0.52))
 
-		# Right FLIGHT STATE / TELEMETRY Box
-		var box_w := 214.0
-		var box_x := vp.x - box_w - 20.0
-		var box_r := Rect2(Vector2(box_x, bar_y + 10.0), Vector2(box_w, bar_h - 20.0))
-		draw_rect(box_r, Color(0.04, 0.08, 0.14, 0.72), true)
-		draw_rect(box_r, Color(base_col.r, base_col.g, base_col.b, 0.42), false, 1.2)
-		_draw_text_shadow(font, Vector2(box_x + 10.0, box_r.position.y + 17.0), "FLIGHT STATE · %s" % ("EARTH" if is_freeplay else planet_name), 10, Color(0.52, 0.92, 1.0, 0.92))
-		_draw_text_shadow(font, Vector2(box_x + 10.0, box_r.position.y + 34.0), "G: %.2f m/s²  |  WT: %.1f kg" % [gravity, weight_kg], 10, Color(0.92, 0.96, 1.0, 0.88))
+		# 5. Right-Side Borderless Translucent Telemetry (No Box / Outline)
+		var rx := vp.x - 24.0
 		var p_txt := "0 atm" if pressure_atm < 0.0005 else ("%.3f atm" % pressure_atm if pressure_atm < 0.1 else "%.1f atm" % pressure_atm)
-		_draw_text_shadow(font, Vector2(box_x + 10.0, box_r.position.y + 50.0), "PRESS: %s  |  HULL: %d/%d" % [p_txt, hull, max_hull], 10, Color(0.92, 0.96, 1.0, 0.88))
+		var line1 := "%s  ·  G %.2f m/s²  |  WT %.1f kg" % [("EARTH" if is_freeplay else planet_name), gravity, weight_kg]
+		var line2 := "PRESS %s  |  HULL %d/%d" % [p_txt, hull, max_hull]
 		var status_txt := "NOMINAL"
-		var status_col := Color(0.45, 0.96, 0.76, 0.92)
+		var status_col := Color(0.55, 0.96, 0.82, 0.92)
 		if not powerup_tags.is_empty():
 			status_txt = str(powerup_tags[0].get("label", "ACTIVE"))
 			status_col = powerup_tags[0].get("color", status_col)
 		elif critical_crosswind_active:
 			status_txt = "CROSSWIND BUFFET"
 			status_col = Color(1.0, 0.42, 0.28, 0.96)
-		_draw_text_shadow(font, Vector2(box_x + 10.0, box_r.position.y + 68.0), "SYS: %s" % status_txt, 10, status_col)
+		var line3 := "SYS: %s" % status_txt
 
-	func _draw_dial_gauge(font: Font, center: Vector2, r: float, ratio: float, val_txt: String, unit_txt: String, title_txt: String, col: Color, dim_col: Color) -> void:
-		var a0 := deg_to_rad(135.0)
-		var a1 := deg_to_rad(405.0)
-		draw_arc(center, r, a0, a1, 20, dim_col, 4.0, true)
+		_draw_right_aligned_shadow(font, Vector2(rx, vp.y - 52.0), line1, 10, Color(0.72, 0.94, 1.0, 0.88))
+		_draw_right_aligned_shadow(font, Vector2(rx, vp.y - 36.0), line2, 10, Color(0.94, 0.97, 1.0, 0.86))
+		_draw_right_aligned_shadow(font, Vector2(rx, vp.y - 20.0), line3, 10, status_col)
+
+	func _draw_half_dome_gauge(font: Font, center: Vector2, r: float, ratio: float, val_txt: String, unit_txt: String, title_txt: String, col: Color) -> void:
+		# True 180-degree upper semi-circle (PI = 180 deg left -> 1.5*PI top -> TAU = 360 deg right)
+		draw_line(center + Vector2(-r, 0.0), center + Vector2(r, 0.0), Color(1.0, 1.0, 1.0, 0.20), 1.2, true)
+		draw_arc(center, r, PI, TAU, 24, Color(1.0, 1.0, 1.0, 0.25), 3.2, true)
 		if ratio > 0.01:
-			draw_arc(center, r, a0, lerpf(a0, a1, clampf(ratio, 0.0, 1.0)), 18, col, 4.5, true)
-		var vw := font.get_string_size(val_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
-		_draw_text_shadow(font, center + Vector2(-vw * 0.5, 4.0), val_txt, 15, Color(0.98, 0.99, 1.0, 0.96))
+			draw_arc(center, r, PI, lerpf(PI, TAU, clampf(ratio, 0.0, 1.0)), 22, col, 4.0, true)
+		var vw := font.get_string_size(val_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+		_draw_text_shadow(font, center + Vector2(-vw * 0.5, -14.0), val_txt, 16, Color(0.98, 0.99, 1.0, 0.98))
 		var uw := font.get_string_size(unit_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 8).x
-		_draw_text_shadow(font, center + Vector2(-uw * 0.5, 16.0), unit_txt, 8, Color(0.68, 0.84, 0.96, 0.80))
+		_draw_text_shadow(font, center + Vector2(-uw * 0.5, -3.0), unit_txt, 8, Color(0.76, 0.92, 1.0, 0.84))
 		var tw := font.get_string_size(title_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
-		_draw_text_shadow(font, center + Vector2(-tw * 0.5, r + 11.0), title_txt, 9, Color(col.r, col.g, col.b, 0.88))
+		_draw_text_shadow(font, center + Vector2(-tw * 0.5, 13.0), title_txt, 9, Color(col.r, col.g, col.b, 0.90))
+
+	func _draw_right_aligned_shadow(font: Font, right_pos: Vector2, txt: String, sz: int, col: Color) -> void:
+		var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
+		_draw_text_shadow(font, Vector2(right_pos.x - w, right_pos.y), txt, sz, col)
 
 	func _draw_target_brackets(center: Vector2, half_sz: float, col: Color, arm: float) -> void:
 		var tl := center + Vector2(-half_sz, -half_sz)
@@ -475,7 +500,8 @@ func update_telemetry(t: Dictionary) -> void:
 	_visor_canvas.gravity = float(t.get("gravity", 9.81))
 	_visor_canvas.weight_kg = float(t.get("weight_kg", 10.0))
 	_visor_canvas.pressure_atm = float(t.get("pressure_atm", 1.0))
-	_visor_canvas.speed_kmh = float(t.get("speed_kmh", 280.0))
+	_visor_canvas.target_speed_kmh = float(t.get("speed_kmh", 52.0))
+	_visor_canvas.target_speed_max_kmh = float(t.get("speed_max_kmh", 120.0))
 	_visor_canvas.altitude_km = float(t.get("altitude_km", 6.2))
 	var h := clampf(float(t.get("heat", 0.0)), 0.0, 1.0)
 	var t_mode := str(t.get("thermal_mode", "none"))

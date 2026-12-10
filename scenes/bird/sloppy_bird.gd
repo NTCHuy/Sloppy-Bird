@@ -581,6 +581,9 @@ func _step_planetary_physics(delta: float) -> void:
 	if _suit_state != GameState.SuitState.BARE and _plasma_mat:
 		_plasma_mat.set_shader_parameter("heat_intensity", _reentry_heat_override)
 
+	var disp_spd: Dictionary = PlanetsData.compute_display_airspeed_kmh(
+		planet, velocity, current_wind, ion_boost_timer > 0.0, _gust_strength > 0.15 and gyro_timer <= 0.0
+	)
 	telemetry_updated.emit({
 		"planet_name": str(planet.get("name", "Earth")),
 		"gravity": g_real,
@@ -592,7 +595,8 @@ func _step_planetary_physics(delta: float) -> void:
 		"thermal_mode": thermal_mode,
 		"thermal_saturated": (heat_level >= 0.999 and shield_timer <= 0.0),
 		"speed": velocity.length(),
-		"speed_kmh": velocity.length() * 36.0,
+		"speed_kmh": float(disp_spd["kmh"]),
+		"speed_max_kmh": float(disp_spd["max_scale"]),
 		"altitude_km": clampf((global_position.y - PlanetsData.FLIGHT_FLOOR_Y) * 1.9, 0.0, 26.0),
 		"in_gust": (_gust_strength > 0.15 and gyro_timer <= 0.0),
 		"wind": current_wind,

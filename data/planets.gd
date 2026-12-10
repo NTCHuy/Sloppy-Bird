@@ -573,3 +573,31 @@ static func sample_wind_shear(planet: Dictionary, altitude_y: float) -> Vector2:
 			var factor := clampf(1.0 - absf(altitude_y - center) / half * 0.45, 0.35, 1.0)
 			wind += Vector2(float(layer.get("force_x", 0.0)), float(layer.get("force_y", 0.0))) * factor
 	return wind
+
+
+static func compute_display_airspeed_kmh(planet: Dictionary, vel: Vector2, wind: Vector2, ion_boost: bool, in_gust: bool) -> Dictionary:
+	if bool(planet.get("airless", false)):
+		var vac_kmh := clampf(140.0 + (vel.length() / 11.5) * 140.0, 130.0, 290.0)
+		return {"kmh": vac_kmh, "max_scale": 320.0}
+
+	var cruise_ref := maxf(float(planet.get("cruise_speed", 7.8)), 1.0)
+	var horiz_ratio := clampf(vel.x / cruise_ref, 0.45, 1.40)
+	var base_kmh := 52.0 * horiz_ratio
+	if vel.y < 0.0:
+		base_kmh += clampf(-vel.y / 10.5, 0.0, 1.0) * 54.0
+	else:
+		base_kmh -= clampf(vel.y / 9.0, 0.0, 1.0) * 16.0
+
+	if in_gust:
+		base_kmh = clampf(base_kmh - 16.0, 26.0, 62.0)
+
+	var max_scale := 120.0
+	var pid := str(planet.get("id", ""))
+	if ion_boost:
+		base_kmh = clampf(base_kmh * 2.6 + 55.0, 145.0, 240.0)
+		max_scale = 300.0
+	elif pid in ["jupiter", "neptune"] and wind.length() > 1.6:
+		base_kmh = clampf(base_kmh + wind.length() * 34.0, 135.0, 265.0)
+		max_scale = 320.0
+
+	return {"kmh": maxf(base_kmh, 24.0), "max_scale": max_scale}
