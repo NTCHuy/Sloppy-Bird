@@ -30,6 +30,7 @@ enum SuitState {
 var current_planet_id: String = "earth"
 var launch_mode: LaunchMode = LaunchMode.PLAY_CHAPTER
 var suit_state: SuitState = SuitState.BARE
+var equipment_tier: String = "bare"
 var story_furthest_chapter: int = 1
 var completed_planets: Dictionary = {}
 var unlocked_logbook: Dictionary = {}
@@ -73,10 +74,9 @@ func is_planet_unlocked(planet_id: String) -> bool:
 
 func unlock_act_two() -> void:
 	act_two_unlocked = true
-	suit_state = SuitState.IASA_SUITED
+	set_suit_state(SuitState.IASA_SUITED)
 	save_game()
 	act_two_unlocked_changed.emit(true)
-	suit_state_changed.emit(suit_state)
 	state_changed.emit()
 
 
@@ -109,8 +109,19 @@ func get_suit_state_for_planet(planet_id: String) -> SuitState:
 	return SuitState.IASA_SUITED
 
 
+func suit_state_to_tier(state: SuitState) -> String:
+	match state:
+		SuitState.IASA_SUITED:
+			return "iasa_suited"
+		SuitState.ARMORED_EVA:
+			return "armored_eva"
+		_:
+			return "bare"
+
+
 func set_suit_state(state: SuitState) -> void:
 	suit_state = state
+	equipment_tier = suit_state_to_tier(state)
 	suit_state_changed.emit(suit_state)
 
 
@@ -139,7 +150,7 @@ func get_bird_weight_kg(gravity_m_s2: float) -> float:
 func start_story_from_beginning() -> void:
 	current_planet_id = "earth"
 	launch_mode = LaunchMode.PLAY_CHAPTER
-	suit_state = SuitState.BARE
+	set_suit_state(SuitState.BARE)
 	checkpoint_at_boss = false
 	reset_run_stats()
 	unlock_logbook("earth")
@@ -156,7 +167,7 @@ func continue_story() -> void:
 		target_id = order[idx]
 	current_planet_id = target_id
 	launch_mode = LaunchMode.PLAY_CHAPTER
-	suit_state = get_suit_state_for_planet(current_planet_id)
+	set_suit_state(get_suit_state_for_planet(current_planet_id))
 	checkpoint_at_boss = false
 	reset_run_stats()
 	unlock_logbook(current_planet_id)
@@ -170,7 +181,7 @@ func select_chapter_launch(planet_id: String, mode: LaunchMode) -> void:
 	else:
 		current_planet_id = planet_id
 		launch_mode = mode
-	suit_state = get_suit_state_for_planet(current_planet_id)
+	set_suit_state(get_suit_state_for_planet(current_planet_id))
 	checkpoint_at_boss = (launch_mode == LaunchMode.BOSS_ENCOUNTER)
 	reset_run_stats()
 	unlock_logbook(current_planet_id)

@@ -84,8 +84,11 @@ func set_title_orbit() -> void:
 	_skip_hold = 0.0
 	if bird:
 		bird.set_cinematic_mode(true)
+		bird.apply_suit_state(GameState.SuitState.BARE)
 		bird.set_reentry_burn(0.0)
 		bird.set_orbital_boost(false)
+		bird.set_vacuum_trail_mode(false)
+		bird.set_trail_enabled(true)
 	AudioDirector.set_reentry_intensity(0.0)
 
 
@@ -99,6 +102,7 @@ func enter_gameplay_lock() -> void:
 		bird.set_reentry_burn(0.0)
 		bird.set_orbital_boost(false)
 		bird.set_vacuum_trail_mode(false)
+		bird.set_trail_enabled(true)
 		bird.apply_suit_state(GameState.get_suit_state_for_planet(str(bird.planet.get("id", "earth"))))
 		bird.set_cinematic_mode(false)
 	AudioDirector.set_reentry_intensity(0.0)
@@ -178,7 +182,13 @@ func play_stage_intro(planet: Dictionary) -> void:
 		_intro_anchor_x = bird.global_position.x
 		bird.set_cinematic_mode(true)
 		bird.global_position = Vector3(_intro_anchor_x, 0.8, 0.0)
+		if is_act1:
+			GameState.set_suit_state(GameState.SuitState.BARE)
+			bird.apply_suit_state(GameState.SuitState.BARE)
+			bird.set_orbital_boost(false)
+			bird.set_vacuum_trail_mode(false)
 		bird.set_reentry_burn(0.0)
+		bird.set_trail_enabled(true)
 
 	if is_act1:
 		# Wordless Act I coastal sweep: zero telemetry or caption text!
@@ -216,7 +226,13 @@ func play_orbital_escape(planet: Dictionary) -> void:
 			bird.apply_suit_state(GameState.SuitState.ARMORED_EVA)
 			bird.set_vacuum_trail_mode(true)
 			bird.set_orbital_boost(true)
+		else:
+			GameState.set_suit_state(GameState.SuitState.BARE)
+			bird.apply_suit_state(GameState.SuitState.BARE)
+			bird.set_orbital_boost(false)
+			bird.set_vacuum_trail_mode(false)
 		bird.set_reentry_burn(0.0)
+		bird.set_trail_enabled(true)
 	if is_act1:
 		AudioDirector.play_chime(4, 392.0)
 		cutscene_started.emit(_kind_name, "", "", false)
@@ -409,7 +425,11 @@ func play_iasa_window_slam(facility_pos: Vector3, _refs: Dictionary = {}) -> voi
 	if bird:
 		bird.set_cinematic_mode(true)
 		bird.clear_cutscene_pose()
+		GameState.set_suit_state(GameState.SuitState.BARE)
 		bird.apply_suit_state(GameState.SuitState.BARE)
+		bird.set_orbital_boost(false)
+		bird.set_reentry_burn(0.0)
+		bird.set_trail_enabled(true)
 		_slam_start_pos = bird.global_position
 		_slam_start_pos.z = 0.0
 	cutscene_started.emit(_kind_name, "", "", true)
@@ -715,6 +735,8 @@ func _process_iasa_window_slam(delta: float) -> void:
 
 	# --- BEAT 2 (3.5 - 7.5s): The Glass Impact & Slide ---
 	elif t < 7.5:
+		bird.set_trail_enabled(false)
+		bird.effective_scroll_speed = 0.0
 		if not _cues_fired.has("thud"):
 			_cues_fired["thud"] = true
 			AudioDirector.play_window_thud()
@@ -763,6 +785,8 @@ func _process_iasa_window_slam(delta: float) -> void:
 
 	# --- BEAT 3 (7.5 - 12.5s): The Hologram Solve ---
 	elif t < 12.5:
+		bird.set_trail_enabled(false)
+		bird.effective_scroll_speed = 0.0
 		if t < 8.1:
 			var hk := _ease_in_out_cubic((t - 7.5) / 0.6)
 			bird.global_position = ledge_pos.lerp(console_pos, hk) + Vector3(0.0, sin(hk * PI) * 0.42, 0.0)
@@ -808,6 +832,8 @@ func _process_iasa_window_slam(delta: float) -> void:
 
 	# --- BEAT 4 (12.5 - 17.0s): Suiting Up Montage ---
 	elif t < 17.0:
+		bird.set_trail_enabled(false)
+		bird.effective_scroll_speed = 0.0
 		if not _cues_fired.has("quiet_bay"):
 			_cues_fired["quiet_bay"] = true
 			AudioDirector.set_rain_intensity(0.0)
@@ -856,6 +882,8 @@ func _process_iasa_window_slam(delta: float) -> void:
 
 	# --- BEAT 5 (17.0 - 20.5s): Visor Boot-Up & HUD Reveal ---
 	else:
+		bird.set_trail_enabled(false)
+		bird.effective_scroll_speed = 0.0
 		bird.global_position = perch_pos
 		bird.rotation = Vector3.ZERO
 		bird.apply_suit_state(GameState.SuitState.IASA_SUITED)

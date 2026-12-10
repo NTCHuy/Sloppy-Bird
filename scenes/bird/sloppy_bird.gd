@@ -54,6 +54,10 @@ var _right_wake_mm: MultiMesh
 var _wake_emit_accum: float = 0.0
 var _wake_downwash: float = 0.0
 var _in_vacuum_override: bool = false
+var _trail_enabled: bool = true
+var _trail_fade: float = 1.0
+var _prev_world_pos: Vector3 = Vector3.ZERO
+var effective_scroll_speed: float = 0.0
 var _last_powerup_sig: String = ""
 
 # Procedural flat-vector rig references
@@ -119,6 +123,7 @@ func configure_for_planet(planet_data: Dictionary, _suit_tier: int = 0) -> void:
 
 func apply_suit_state(state: int) -> void:
 	_suit_state = state
+	GameState.equipment_tier = GameState.suit_state_to_tier(state as GameState.SuitState)
 	var is_suited := (state != GameState.SuitState.BARE)
 	var is_eva := (state == GameState.SuitState.ARMORED_EVA)
 	if _suit_root:
@@ -143,8 +148,17 @@ func apply_suit_state(state: int) -> void:
 			_gyro_ring.visible = false
 		if _plasma_shell:
 			_plasma_shell.visible = false
-		set_orbital_boost(false)
-		set_reentry_burn(0.0)
+		if _booster_particles:
+			_booster_particles.emitting = false
+		if _ember_particles:
+			_ember_particles.emitting = false
+		if _rcs_up_particles:
+			_rcs_up_particles.emitting = false
+		if _rcs_brake_particles:
+			_rcs_brake_particles.emitting = false
+		_reentry_heat_override = 0.0
+		if _plasma_mat:
+			_plasma_mat.set_shader_parameter("heat_intensity", 0.0)
 	else:
 		if _plasma_shell:
 			_plasma_shell.visible = true
@@ -159,9 +173,16 @@ func set_vacuum_trail_mode(in_vacuum: bool) -> void:
 			_right_wake_mm_inst.visible = false
 
 
+func set_trail_enabled(enabled: bool) -> void:
+	if enabled and not _trail_enabled and _trail_fade <= 0.01:
+		_reset_ribbon()
+	_trail_enabled = enabled
+
+
 func set_iasa_piece_visibility(poncho: bool, pack: bool, visor: bool) -> void:
 	var any_piece := poncho or pack or visor
 	_suit_state = GameState.SuitState.IASA_SUITED if any_piece else GameState.SuitState.BARE
+	GameState.equipment_tier = "iasa_suited" if any_piece else "bare"
 	if _suit_root:
 		_suit_root.visible = any_piece
 	if _poncho_mesh:
@@ -170,6 +191,20 @@ func set_iasa_piece_visibility(poncho: bool, pack: bool, visor: bool) -> void:
 		_thruster_pack.visible = pack
 	if _visor_mesh:
 		_visor_mesh.visible = visor
+	if _eva_armor_root:
+		_eva_armor_root.visible = false
+	if _left_wing_guard:
+		_left_wing_guard.visible = false
+	if _right_wing_guard:
+		_right_wing_guard.visible = false
+	if _booster_particles:
+		_booster_particles.emitting = false
+	if _ember_particles:
+		_ember_particles.emitting = false
+	if _rcs_up_particles:
+		_rcs_up_particles.emitting = false
+	if _rcs_brake_particles:
+		_rcs_brake_particles.emitting = false
 
 
 func set_cutscene_pose(squish: float, peck: float, wing_splay: float = -1.0) -> void:
@@ -1087,6 +1122,7 @@ func _reset_ribbon() -> void:
 	_right_wake.clear()
 	_wake_emit_accum = 0.0
 	_wake_downwash = 0.0
+	_prev_world_pos = global_position
 	var l_tip := global_position + Vector3(-0.22, 0.04, 0.65)
 	var r_tip := global_position + Vector3(-0.22, 0.04, -0.65)
 	for i in range(WAKE_SAMPLES):
@@ -1098,20 +1134,37 @@ func _update_ribbon(delta: float) -> void:
 	if _left_wake_mm == null or _right_wake_mm == null:
 		return
 	var in_vacuum := _in_vacuum_override or bool(planet.get("airless", false))
-	_left_wake_mm_inst.visible = not in_vacuum
-	_right_wake_mm_inst.visible = not in_vacuum
 	if in_vacuum:
+		_left_wake_mm_inst.visible = false
+		_right_wake_mm_inst.visible = false
+		_prev_world_pos = global_position
 		return
 
 	if _left_wake.is_empty():
 		_reset_ribbon()
 
-	_wake_downwash = maxf(_wake_downwash - delta * 2.8, 0.0)
-	_wake_emit_accum += delta
+	var frame_speed := (global_position - _prev_world_pos).length() / maxf(delta, 0.0001)
+	_prev_world_pos = global_position
+	var bird_vel_len := velocity.length() if is_gameplay_active else frame_speed
+	var rel_airspeed := absf(effective_scroll_speed) + bird_vel_len
+	var should_emit := _trail_enabled and (rel_airspeed > 1.25)
 
+	if should_emit:
+		_trail_fade = minf(_trail_fade + delta * 4.0, 1.0)
+	else:
+		_trail_fade = maxf(_trail_fade - delta / 0.35, 0.0)
+
+	if _trail_fade <= 0.001:
+		_left_wake_mm_inst.visible = false
+		_right_wake_mm_inst.visible = false
+		return
+
+	_left_wake_mm_inst.visible = true
+	_right_wake_mm_inst.visible = true
+
+	_wake_downwash = maxf(_wake_downwash - delta * 2.8, 0.0)
 	var rho := current_density if is_gameplay_active else float(planet.get("base_density_kg_m3", 1.225))
 	var rho_ratio := clampf(rho / 1.225, 0.0, 1.45)
-	var scroll_vx := maxf(velocity.x, float(planet.get("cruise_speed", 6.5)))
 
 	# Advect existing wake parcels with local wind & turbulent diffusion
 	for i in range(WAKE_SAMPLES):
@@ -1122,23 +1175,25 @@ func _update_ribbon(delta: float) -> void:
 		lp["age"] = float(lp["age"]) + delta
 		rp["age"] = float(rp["age"]) + delta
 
-	# Emit fresh wingtip vortex parcels at ~35 Hz
-	if _wake_emit_accum >= 0.028:
-		_wake_emit_accum = 0.0
-		for i in range(WAKE_SAMPLES - 1, 0, -1):
-			_left_wake[i] = _left_wake[i - 1].duplicate()
-			_right_wake[i] = _right_wake[i - 1].duplicate()
-		var l_world := _left_wing_pivot.global_position + Vector3(-0.22, 0.0, 0.56) if _left_wing_pivot else global_position + Vector3(-0.22, 0.04, 0.65)
-		var r_world := _right_wing_pivot.global_position + Vector3(-0.22, 0.0, -0.56) if _right_wing_pivot else global_position + Vector3(-0.22, 0.04, -0.65)
-		var base_vx := -scroll_vx * 0.42 + current_wind.x * 0.65
-		var downwash_vy := -1.85 * _wake_downwash + current_wind.y * 0.45
-		_left_wake[0] = {"pos": l_world, "vel": Vector3(base_vx, downwash_vy, 0.42 * _wake_downwash), "age": 0.0}
-		_right_wake[0] = {"pos": r_world, "vel": Vector3(base_vx, downwash_vy, -0.42 * _wake_downwash), "age": 0.0}
+	# Emit fresh wingtip vortex parcels ONLY while moving above airspeed threshold
+	if should_emit:
+		_wake_emit_accum += delta
+		if _wake_emit_accum >= 0.028:
+			_wake_emit_accum = 0.0
+			for i in range(WAKE_SAMPLES - 1, 0, -1):
+				_left_wake[i] = _left_wake[i - 1].duplicate()
+				_right_wake[i] = _right_wake[i - 1].duplicate()
+			var l_world := _left_wing_pivot.global_position + Vector3(-0.22, 0.0, 0.56) if _left_wing_pivot else global_position + Vector3(-0.22, 0.04, 0.65)
+			var r_world := _right_wing_pivot.global_position + Vector3(-0.22, 0.0, -0.56) if _right_wing_pivot else global_position + Vector3(-0.22, 0.04, -0.65)
+			var base_vx := -rel_airspeed * 0.42 + current_wind.x * 0.65
+			var downwash_vy := -1.85 * _wake_downwash + current_wind.y * 0.45
+			_left_wake[0] = {"pos": l_world, "vel": Vector3(base_vx, downwash_vy, 0.42 * _wake_downwash), "age": 0.0}
+			_right_wake[0] = {"pos": r_world, "vel": Vector3(base_vx, downwash_vy, -0.42 * _wake_downwash), "age": 0.0}
 
 	var base_col := Color(0.98, 0.96, 0.92) if _suit_state == GameState.SuitState.BARE else Color(0.84, 0.96, 1.0)
 	if str(planet.get("id", "")) == "venus":
 		base_col = Color(1.0, 0.88, 0.56)
-	var max_alpha := clampf(0.11 + rho_ratio * 0.36, 0.06, 0.56)
+	var max_alpha := clampf(0.11 + rho_ratio * 0.36, 0.06, 0.56) * _trail_fade
 
 	_apply_wake_multimesh(_left_wake_mm, _left_wake, base_col, max_alpha)
 	_apply_wake_multimesh(_right_wake_mm, _right_wake, base_col, max_alpha)

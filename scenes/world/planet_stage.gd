@@ -164,13 +164,21 @@ func launch_planet(planet_id: String, mode: GameState.LaunchMode) -> void:
 	match mode:
 		GameState.LaunchMode.STORY_PROLOGUE:
 			_lunar_launchpad.visible = (planet_id == "moon")
-			cinema.play_prologue(current_planet)
+			if GameState.is_act_one(planet_id):
+				GameState.set_suit_state(GameState.SuitState.BARE)
+				cinema.play_stage_intro(current_planet)
+			else:
+				cinema.play_prologue(current_planet)
 		GameState.LaunchMode.CINEMA_IASA_SEQUENCE:
 			_lunar_launchpad.visible = false
+			GameState.set_suit_state(GameState.SuitState.BARE)
 			_start_iasa_window_slam_sequence(Vector3(11.5, 0.0, 0.0))
 		GameState.LaunchMode.CINEMA_REENTRY:
 			_lunar_launchpad.visible = (planet_id == "moon")
-			if planet_id == "moon":
+			if GameState.is_act_one(planet_id):
+				GameState.set_suit_state(GameState.SuitState.BARE)
+				cinema.play_stage_intro(current_planet)
+			elif planet_id == "moon":
 				cinema.play_lunar_retro_descent(current_planet)
 			else:
 				cinema.play_reentry_burn(current_planet)
@@ -556,7 +564,9 @@ func _on_cutscene_finished(kind: String) -> void:
 			if next_id != "" and GameState.is_planet_unlocked(next_id):
 				var next_p := PlanetsData.get_planet(next_id)
 				var next_act := int(next_p.get("act", 1))
-				if next_act > cur_act:
+				if GameState.is_act_one(next_id):
+					launch_planet(next_id, GameState.LaunchMode.PLAY_CHAPTER)
+				elif next_act > cur_act:
 					launch_inter_act_transition(next_id)
 				else:
 					apply_planet_environment(next_id)
@@ -2179,7 +2189,8 @@ func _emit_visor_overlay() -> void:
 
 
 func _update_coastal_parallax(delta: float) -> void:
-	var scroll_base := maxf(bird.velocity.x, 3.0) if is_running_stage else 2.2
+	var scroll_base := maxf(bird.velocity.x, 3.0) if is_running_stage else (0.0 if cinema.mode == CinemaDirector.Mode.IASA_WINDOW_SLAM else 2.2)
+	bird.effective_scroll_speed = scroll_base
 	for layer in _hill_layers:
 		var tiles: Array = layer["tiles"]
 		var w: float = float(layer["width"])
@@ -2292,6 +2303,7 @@ func _build_olympus_mons_mesh(width: float, peak_h: float) -> ArrayMesh:
 
 func _update_space_parallax(delta: float) -> void:
 	var scroll := maxf(bird.velocity.x, 3.0) if is_running_stage else 1.6
+	bird.effective_scroll_speed = scroll
 	for layer in _lunar_layers:
 		if _lunar_vista == null or not _lunar_vista.visible:
 			break
