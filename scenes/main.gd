@@ -38,7 +38,7 @@ func _ready() -> void:
 	stage.cinema.skip_progress_changed.connect(hud.update_skip_progress)
 	stage.cinema.cutscene_finished.connect(_on_cutscene_finished)
 	stage.cinema.visor_hud_boot_triggered.connect(_on_visor_hud_boot_triggered)
-	stage.cinema.act_title_card_requested.connect(hud.play_act_title_card)
+	stage.cinema.act_title_card_requested.connect(hud.show_act_title_card)
 
 	if OS.has_feature("debug"):
 		var dbg: Node = DebugOverlayScript.new()
@@ -109,8 +109,10 @@ func _on_cutscene_started(_kind: String, caption: String, subtitle: String, skip
 
 
 func _on_cutscene_finished(kind: String) -> void:
-	hud.hide_cinema_overlay()
-	hud.hide_act_title_card()
+	if stage.cinema.mode == CinemaDirector.Mode.GAMEPLAY:
+		hud.hide_cinema_overlay()
+	if kind in ["inter_act_transit", "act_three_finale"]:
+		hud.hide_act_title_card()
 	if kind in ["prologue", "stage_intro", "lunar_retro_descent", "reentry_burn", "boss_intro"]:
 		hud.set_gameplay_pausable(true)
 		hud.set_hud_visible(true)
@@ -172,14 +174,16 @@ func _on_debug_jump_to_act(act_num: int) -> void:
 	elif act_num == 2:
 		GameState.unlock_act_two()
 		GameState.select_chapter_launch("moon", GameState.LaunchMode.PLAY_CHAPTER)
-		hud.set_act_one_mode(false)
+		hud.set_hud_mode(false, false)
+		hud.set_high_score(GameState.get_high_score("moon"))
 		hud.set_gameplay_pausable(false)
 		hud.set_hud_visible(false)
 		stage.launch_inter_act_transition("moon")
 	else:
 		GameState.debug_unlock_all = true
 		GameState.select_chapter_launch("jupiter", GameState.LaunchMode.PLAY_CHAPTER)
-		hud.set_act_one_mode(false)
+		hud.set_hud_mode(false, false)
+		hud.set_high_score(GameState.get_high_score("jupiter"))
 		hud.set_gameplay_pausable(false)
 		hud.set_hud_visible(false)
 		stage.launch_inter_act_transition("jupiter")

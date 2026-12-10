@@ -274,31 +274,27 @@ class _VisorCanvas extends Control:
 		_draw_half_dome_gauge(font, spd_c, 42.0, spd_ratio, "%d" % int(round(speed_kmh)), "KM/H", "SPEED", Color(0.32, 0.92, 1.0))
 		_draw_half_dome_gauge(font, alt_c, 42.0, clampf(altitude_km / 24.0, 0.0, 1.0), "%.1f" % altitude_km, "KM", "ALTITUDE", Color(0.45, 0.96, 0.78))
 
-		# 4. Slim Curved Trajectory Arc Framing Lower-Center Score (Zero dark fill)
+		# 4. Clean Uninterrupted Stage Progress Arc Framing Lower-Center Score
 		var arc_span := clampf(vp.x - 460.0, 210.0, 420.0)
 		var arc_r := 340.0
 		var arc_center := Vector2(center_x, vp.y + arc_r - 78.0)
 		var half_ang := clampf((arc_span * 0.5) / arc_r, 0.24, 0.62)
 		var a_start := -PI * 0.5 - half_ang
 		var a_end := -PI * 0.5 + half_ang
-		var slim_col := Color(base_col.r, base_col.g, base_col.b, 0.35)
-		draw_arc(arc_center, arc_r, a_start, a_end, 28, slim_col, 1.8, true)
-		var prog := (float(freeplay_biome_idx) / 5.0) if is_freeplay else clampf(stage_progress, 0.0, 1.0)
+		draw_arc(arc_center, arc_r, a_start, a_end, 28, Color(1.0, 1.0, 1.0, 0.25), 2.0, true)
+		var prog := clampf(fmod(float(freeplay_distance_m), 520.0) / 520.0, 0.0, 1.0) if is_freeplay else clampf(stage_progress, 0.0, 1.0)
 		if prog > 0.01:
-			draw_arc(arc_center, arc_r, a_start, lerpf(a_start, a_end, prog), 24, Color(0.95, 0.98, 1.0, 0.86), 2.4, true)
-		var nodes := ["RURAL", "COAST", "SUBURB", "METRO", "FOREST", "DESERT"] if is_freeplay else ["LIFTOFF", "MAX-Q", "ORBIT", "BOSS"]
-		for ni in range(nodes.size()):
-			var nt := float(ni) / float(nodes.size() - 1)
-			var na := lerpf(a_start, a_end, nt)
-			var np := arc_center + Vector2(cos(na), sin(na)) * arc_r
-			var active_node := (ni == freeplay_biome_idx) if is_freeplay else (prog >= nt - 0.05)
-			draw_circle(np, 3.0 if active_node else 2.2, Color(0.95, 0.98, 1.0, 0.95) if active_node else Color(0.75, 0.88, 1.0, 0.48))
-			var lbl: String = nodes[ni]
-			var lw := font.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 8).x
-			_draw_text_shadow(font, np + Vector2(-lw * 0.5, -6.0), lbl, 8, Color(0.95, 0.98, 1.0, 0.90 if active_node else 0.52))
+			draw_arc(arc_center, arc_r, a_start, lerpf(a_start, a_end, prog), 24, Color(0.58, 0.96, 1.0, 0.90), 2.8, true)
+		var has_boss_end := (not is_freeplay) and bool(PlanetsData.get_planet(GameState.current_planet_id).get("has_boss", false))
+		if has_boss_end:
+			var boss_pt := arc_center + Vector2(cos(a_end), sin(a_end)) * arc_r
+			var boss_lit := in_boss or prog >= 0.95
+			draw_circle(boss_pt, 3.2, Color(1.0, 0.78, 0.32, 0.96) if boss_lit else Color(0.75, 0.92, 1.0, 0.72))
+			var blw := font.get_string_size("BOSS", HORIZONTAL_ALIGNMENT_LEFT, -1, 8).x
+			_draw_text_shadow(font, boss_pt + Vector2(-blw * 0.5, -7.0), "BOSS", 8, Color(1.0, 0.84, 0.42, 0.95 if boss_lit else 0.72))
 
-		# 5. Right-Side Borderless Translucent Telemetry (No Box / Outline)
-		var rx := vp.x - 24.0
+		# 5. Right-Side Borderless Translucent Telemetry (Nudged left of DBG button)
+		var rx := vp.x - 84.0
 		var p_txt := "0 atm" if pressure_atm < 0.0005 else ("%.3f atm" % pressure_atm if pressure_atm < 0.1 else "%.1f atm" % pressure_atm)
 		var line1 := "%s  ·  G %.2f m/s²  |  WT %.1f kg" % [("EARTH" if is_freeplay else planet_name), gravity, weight_kg]
 		var line2 := "PRESS %s  |  HULL %d/%d" % [p_txt, hull, max_hull]
@@ -736,13 +732,13 @@ func hide_act_three_complete() -> void:
 	_act_complete_overlay.visible = false
 
 
-func play_act_title_card(roman: String, title: String, badge_text: String = "") -> void:
+func show_act_title_card(act_roman: String, act_subtitle: String, badge_text: String = "") -> void:
 	if _act_title_overlay == null:
 		return
 	if _act_title_tween and _act_title_tween.is_valid():
 		_act_title_tween.kill()
-	_act_roman_lbl.text = roman
-	_act_title_lbl.text = title
+	_act_roman_lbl.text = act_roman
+	_act_title_lbl.text = act_subtitle
 	if _act_badge_lbl:
 		_act_badge_lbl.text = badge_text
 		_act_badge_lbl.visible = not badge_text.is_empty()
@@ -753,6 +749,10 @@ func play_act_title_card(roman: String, title: String, badge_text: String = "") 
 	_act_title_tween.tween_interval(2.0)
 	_act_title_tween.tween_property(_act_title_overlay, "modulate:a", 0.0, 1.2).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	_act_title_tween.tween_callback(func(): _act_title_overlay.visible = false)
+
+
+func play_act_title_card(roman: String, title: String, badge_text: String = "") -> void:
+	show_act_title_card(roman, title, badge_text)
 
 
 func hide_act_title_card() -> void:

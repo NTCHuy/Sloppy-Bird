@@ -264,6 +264,9 @@ func launch_planet(planet_id: String, mode: GameState.LaunchMode) -> void:
 	if planet_id == "uranus" and mode == GameState.LaunchMode.BOSS_ENCOUNTER:
 		launch_planet("neptune", GameState.LaunchMode.BOSS_ENCOUNTER)
 		return
+	if planet_id == "jupiter" and mode == GameState.LaunchMode.PLAY_CHAPTER:
+		launch_inter_act_transition("jupiter")
+		return
 	is_freeplay = false
 	current_planet_id = planet_id
 	current_planet = PlanetsData.get_planet(planet_id)
@@ -339,6 +342,8 @@ func retry_current_stage(from_boss_checkpoint: bool) -> void:
 		launch_earth_freeplay()
 	elif from_boss_checkpoint and bool(current_planet.get("has_boss", false)):
 		launch_planet(current_planet_id, GameState.LaunchMode.BOSS_ENCOUNTER)
+	elif current_planet_id == "jupiter":
+		launch_planet("jupiter", GameState.LaunchMode.CINEMA_REENTRY)
 	else:
 		launch_planet(current_planet_id, GameState.LaunchMode.PLAY_CHAPTER)
 
