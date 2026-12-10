@@ -43,15 +43,21 @@ class _VisorCanvas extends Control:
 	var hazards: Array = []
 	var near_obstacles: Array = []
 	var anim_time: float = 0.0
+	var callout_text: String = ""
+	var callout_color: Color = Color(0.298, 0.910, 1.0)
+	var callout_timer: float = 0.0
+	var callout_duration: float = 1.6
 
 	func step_spring(delta: float) -> void:
 		anim_time += delta
+		if callout_timer > 0.0:
+			callout_timer = maxf(callout_timer - delta, 0.0)
 		var vp := get_viewport_rect().size
 		if vp.x < 10.0 or vp.y < 10.0:
 			return
 		var target := bird_screen + Vector2(-64.0, 22.0)
 		target.x = clampf(target.x, 128.0, vp.x - 190.0)
-		target.y = clampf(target.y, 92.0, vp.y - 76.0)
+		target.y = clampf(target.y, 92.0, vp.y - 104.0)
 		if not spring_initialized:
 			spring_pos = target
 			spring_vel = Vector2.ZERO
@@ -106,12 +112,6 @@ class _VisorCanvas extends Control:
 		draw_line(bar_p, bar_p + Vector2(bar_w * clampf(prog_val, 0.0, 1.0), 0.0), hud_col, 2.5, true)
 		if in_boss and not boss_name.is_empty():
 			_draw_text_shadow(font, Vector2(28.0, 60.0), "%s · P%d" % [boss_name.to_upper(), boss_phase], 11, Color(1.0, 0.74, 0.30, 0.85))
-		var pu_x := 28.0
-		var pu_y := 76.0 if in_boss else 62.0
-		for pu in powerup_tags:
-			var pcol: Color = pu["color"]
-			_draw_text_shadow(font, Vector2(pu_x, pu_y), str(pu["text"]), 12, Color(pcol.r, pcol.g, pcol.b, 0.86))
-			pu_x += 78.0
 
 		# 3. Focal-Zone Curved Telemetry Arcs (behind/below bird)
 		var arc_c := spring_pos
@@ -142,6 +142,26 @@ class _VisorCanvas extends Control:
 		var leader_b := arc_c + Vector2(-18.0, 50.0)
 		draw_line(leader_a, leader_b, dim_col, 1.0, true)
 		_draw_text_shadow(font, leader_b + Vector2(4.0, 4.0), tel_txt, 11, Color(base_col.r, base_col.g, base_col.b, 0.78))
+
+		# Docked active power-up stack directly underneath the focal telemetry readout
+		var badge_pos := leader_b + Vector2(4.0, 10.0)
+		for pu in powerup_tags:
+			var pcol: Color = pu["color"]
+			var ratio := clampf(float(pu.get("ratio", 1.0)), 0.0, 1.0)
+			var b_rect := Rect2(badge_pos, Vector2(154.0, 17.0))
+			draw_rect(b_rect, Color(0.03, 0.08, 0.14, 0.34), true)
+			draw_rect(b_rect, Color(pcol.r, pcol.g, pcol.b, 0.56), false, 1.0)
+			_draw_text_shadow(font, badge_pos + Vector2(6.0, 12.0), str(pu.get("label", "")), 10, Color(pcol.r, pcol.g, pcol.b, 0.88))
+			var fill_y := badge_pos.y + 14.5
+			draw_line(Vector2(badge_pos.x + 2.0, fill_y), Vector2(badge_pos.x + 2.0 + 150.0 * ratio, fill_y), Color(pcol.r, pcol.g, pcol.b, 0.84), 2.0, true)
+			badge_pos.y += 21.0
+
+		# Brief 1.6s holographic callout just above the visor arc
+		if callout_timer > 0.0 and not callout_text.is_empty():
+			var age := callout_duration - callout_timer
+			var env := clampf(age / 0.15, 0.0, 1.0) * clampf(callout_timer / 0.35, 0.0, 1.0)
+			var c_col := Color(callout_color.r, callout_color.g, callout_color.b, 0.92 * env)
+			_draw_text_shadow(font, arc_c + Vector2(-50.0, -56.0), callout_text, 11, c_col)
 
 		# 4. Target-Lock Brackets & 0.8s Boss Projectile Telegraph Lines
 		for ob in near_obstacles:
@@ -378,15 +398,54 @@ func update_powerups(timers: Dictionary) -> void:
 		return
 	var tags: Array[Dictionary] = []
 	var specs := [
-		["aerogel_shield", "SHIELD", Color(0.42, 0.92, 1.0)],
-		["gyro_stabilizer", "GYRO", Color(1.0, 0.86, 0.34)],
-		["ion_boost", "ION", Color(0.84, 0.56, 1.0)],
+		["gyro_stabilizer", "GYRO • WIND LOCK", 10.0, Color(0.298, 0.910, 1.0)],
+		["aerogel_shield", "AEROGEL • HEAT SHIELD", 11.0, Color(1.0, 0.722, 0.302)],
+		["ion_boost", "ION BOOST • +LIFT", 8.5, Color(0.361, 1.0, 0.694)],
 	]
 	for spec in specs:
 		var rem: float = float(timers.get(spec[0], 0.0))
 		if rem > 0.05:
-			tags.append({"text": "%s %.0fs" % [spec[1], ceilf(rem)], "color": spec[2]})
+			tags.append({
+				"label": spec[1],
+				"ratio": clampf(rem / float(spec[2]), 0.0, 1.0),
+				"color": spec[3],
+			})
 	_visor_canvas.powerup_tags = tags
+
+
+func show_powerup_callout(kind: String) -> void:
+	if _act_one_hidden or _visor_canvas == null:
+		return
+	var txt := ""
+	var col := Color(0.298, 0.910, 1.0)
+	match kind:
+		"gyro_stabilizer":
+			txt = "GYRO ONLINE: WIND & SUCTION NULLIFIED"
+			col = Color(0.298, 0.910, 1.0)
+		"aerogel_shield":
+			txt = "AEROGEL ONLINE: THERMAL & 1-HIT SHIELD"
+			col = Color(1.0, 0.722, 0.302)
+		"ion_boost":
+			txt = "ION ONLINE: HIGH-LIFT THRUST"
+			col = Color(0.361, 1.0, 0.694)
+		"nanobot_patch":
+			txt = "NANOBOT: +1 HULL"
+			col = Color(0.420, 1.0, 0.584)
+	if not txt.is_empty():
+		_visor_canvas.callout_text = txt
+		_visor_canvas.callout_color = col
+		_visor_canvas.callout_duration = 1.6
+		_visor_canvas.callout_timer = 1.6
+
+
+func show_gyro_deflect_flash() -> void:
+	if _act_one_hidden or _visor_canvas == null:
+		return
+	if _visor_canvas.callout_timer <= 0.05:
+		_visor_canvas.callout_text = "WIND DEFLECTED"
+		_visor_canvas.callout_color = Color(0.298, 0.910, 1.0)
+		_visor_canvas.callout_duration = 0.85
+		_visor_canvas.callout_timer = 0.85
 
 
 func show_cinema_overlay(caption: String, subtitle: String, skippable: bool) -> void:

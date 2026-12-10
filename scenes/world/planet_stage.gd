@@ -486,6 +486,7 @@ func _process(delta: float) -> void:
 
 	AudioDirector.set_airspeed(bird.velocity.length(), bool(current_planet.get("airless", false)))
 	_update_ghost_trajectory_arc()
+	bird.in_vortex_zone = in_boss_phase and (str(current_planet.get("boss_id", "")) in ["dust_devil_colossus", "great_dark_spot"])
 
 	if in_boss_phase:
 		boss.step_boss(delta, bird, camera)
@@ -1035,6 +1036,28 @@ func _init_act2_obstacle_cache() -> void:
 	_act2_mesh_cache["venus_band_1"] = _make_unit_cyl(1.06, 1.14, 10, 0.34)
 	_act2_mesh_cache["venus_tip"] = _make_unit_cyl(0.66, 0.66, 10, 0.14)
 
+	# Shared Holographic Power-Up Ring assets
+	var pu_ring := TorusMesh.new()
+	pu_ring.inner_radius = 0.56
+	pu_ring.outer_radius = 0.66
+	pu_ring.rings = 20
+	pu_ring.ring_segments = 8
+	_act2_mesh_cache["pu_ring"] = pu_ring
+	_act2_mesh_cache["pu_disc"] = _make_unit_cyl(0.54, 0.54, 16, 0.03)
+
+	var pu_colors := {
+		"gyro_stabilizer": Color(0.298, 0.910, 1.0),
+		"aerogel_shield": Color(1.0, 0.722, 0.302),
+		"ion_boost": Color(0.361, 1.0, 0.694),
+		"nanobot_patch": Color(0.420, 1.0, 0.584),
+	}
+	for pkey in pu_colors.keys():
+		var pcol: Color = pu_colors[pkey]
+		_act2_mat_cache["pu_ring_%s" % pkey] = _make_unshaded_mat(pcol)
+		var dmat := _make_unshaded_mat(Color(pcol.r, pcol.g, pcol.b, 0.18))
+		dmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_act2_mat_cache["pu_disc_%s" % pkey] = dmat
+
 
 func _make_unit_cyl(top_r: float, bot_r: float, segs: int, h: float = 1.0) -> CylinderMesh:
 	var c := CylinderMesh.new()
@@ -1182,31 +1205,54 @@ func _spawn_powerup(x_pos: float) -> void:
 	if bird.current_hull < bird.max_hull and _rng.randf() < 0.45:
 		kind = "nanobot_patch"
 
-	var col := Color(0.45, 0.92, 1.0)
+	var col := Color(0.298, 0.910, 1.0)
+	var emblem := "GYRO"
 	match kind:
-		"aerogel_shield":
-			col = Color(0.42, 0.92, 1.0)
-		"nanobot_patch":
-			col = Color(0.45, 1.0, 0.62)
 		"gyro_stabilizer":
-			col = Color(1.0, 0.86, 0.34)
+			col = Color(0.298, 0.910, 1.0)
+			emblem = "GYRO"
+		"aerogel_shield":
+			col = Color(1.0, 0.722, 0.302)
+			emblem = "SHIELD"
 		"ion_boost":
-			col = Color(0.84, 0.56, 1.0)
+			col = Color(0.361, 1.0, 0.694)
+			emblem = "ION"
+		"nanobot_patch":
+			col = Color(0.420, 1.0, 0.584)
+			emblem = "REPAIR"
 
-	var node := MeshInstance3D.new()
-	var oct := SphereMesh.new()
-	oct.radius = 0.44
-	oct.height = 0.88
-	oct.radial_segments = 8
-	oct.rings = 4
-	node.mesh = oct
-	node.material_override = _make_unshaded_mat(col)
+	var root := Node3D.new()
 	var y_pos := _rng.randf_range(-2.4, 3.2)
-	node.position = Vector3(x_pos, y_pos, 0.0)
-	add_child(node)
+	root.position = Vector3(x_pos, y_pos, 0.0)
+
+	var ring := MeshInstance3D.new()
+	ring.mesh = _act2_mesh_cache["pu_ring"]
+	ring.rotation = Vector3(PI * 0.5, 0.25, 0.0)
+	ring.material_override = _act2_mat_cache["pu_ring_%s" % kind]
+	root.add_child(ring)
+
+	var disc := MeshInstance3D.new()
+	disc.mesh = _act2_mesh_cache["pu_disc"]
+	disc.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	disc.material_override = _act2_mat_cache["pu_disc_%s" % kind]
+	root.add_child(disc)
+
+	var lbl := Label3D.new()
+	lbl.text = emblem
+	lbl.font_size = 38
+	lbl.pixel_size = 0.0085
+	lbl.outline_size = 6
+	lbl.modulate = col
+	lbl.outline_modulate = Color(0.02, 0.05, 0.10, 0.92)
+	lbl.no_depth_test = true
+	lbl.position = Vector3(0.0, 0.0, 0.12)
+	root.add_child(lbl)
+
+	add_child(root)
 
 	_powerups.append({
-		"node": node,
+		"node": root,
+		"ring": ring,
 		"kind": kind,
 		"base_y": y_pos,
 		"phase": _rng.randf_range(0.0, TAU),
@@ -1272,14 +1318,16 @@ func _update_powerups(delta: float) -> void:
 	var idx := _powerups.size() - 1
 	while idx >= 0:
 		var pu: Dictionary = _powerups[idx]
-		var n: MeshInstance3D = pu["node"]
+		var n: Node3D = pu["node"]
 		if not is_instance_valid(n):
 			_powerups.remove_at(idx)
 			idx -= 1
 			continue
 		pu["phase"] = float(pu["phase"]) + delta * 3.0
 		n.position.y = float(pu["base_y"]) + sin(float(pu["phase"])) * 0.35
-		n.rotation.y += delta * 2.2
+		var ring_node: Node3D = pu.get("ring")
+		if is_instance_valid(ring_node):
+			ring_node.rotation.y += delta * 2.0
 
 		var dist := Vector2(n.position.x - bird.global_position.x, n.position.y - bird.global_position.y).length()
 		if dist < 1.15:

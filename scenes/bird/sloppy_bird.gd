@@ -7,6 +7,8 @@ extends Node3D
 
 signal hull_changed(current_hull: int, max_hull: int)
 signal powerup_changed(active_timers: Dictionary)
+signal powerup_collected(kind: String)
+signal gyro_wind_deflected
 signal telemetry_updated(telemetry: Dictionary)
 signal bird_defeated
 signal rcs_or_flap_triggered(is_rcs: bool)
@@ -30,9 +32,16 @@ var current_pressure: float = 0.0
 var current_wind: Vector2 = Vector2.ZERO
 
 # Physics Power-Up timers (Act II+ only)
+const SHIELD_MAX_DURATION := 11.0
+const GYRO_MAX_DURATION := 10.0
+const ION_MAX_DURATION := 8.5
 var shield_timer: float = 0.0
 var gyro_timer: float = 0.0
 var ion_boost_timer: float = 0.0
+var in_vortex_zone: bool = false
+var _gyro_deflect_pulse: float = 0.0
+var _gyro_deflect_cooldown: float = 0.0
+var _powerup_emit_accum: float = 0.0
 
 # Visual animation state
 var _flap_anim: float = 0.0
@@ -72,7 +81,10 @@ var _visor_mesh: MeshInstance3D
 var _poncho_mesh: MeshInstance3D
 var _thruster_pack: Node3D
 var _shield_bubble: MeshInstance3D
-var _gyro_ring: MeshInstance3D
+var _gyro_gimbal_root: Node3D
+var _gyro_outer_ring: MeshInstance3D
+var _gyro_inner_ring: MeshInstance3D
+var _gyro_ring_mat: StandardMaterial3D
 var _plasma_shell: MeshInstance3D
 var _plasma_mat: ShaderMaterial
 
@@ -144,8 +156,8 @@ func apply_suit_state(state: int) -> void:
 		clear_cutscene_pose()
 		if _shield_bubble:
 			_shield_bubble.visible = false
-		if _gyro_ring:
-			_gyro_ring.visible = false
+		if _gyro_gimbal_root:
+			_gyro_gimbal_root.visible = false
 		if _plasma_shell:
 			_plasma_shell.visible = false
 		if _booster_particles:
@@ -301,17 +313,19 @@ func fire_retro_rcs_puff() -> void:
 func apply_powerup(kind: String) -> void:
 	match kind:
 		"aerogel_shield":
-			shield_timer = 11.0
+			shield_timer = SHIELD_MAX_DURATION
 			heat_level = maxf(heat_level - 0.55, 0.0)
 		"nanobot_patch":
 			current_hull = mini(current_hull + 1, max_hull)
 			GameState.active_hull = current_hull
 			hull_changed.emit(current_hull, max_hull)
 		"gyro_stabilizer":
-			gyro_timer = 10.0
+			gyro_timer = GYRO_MAX_DURATION
 		"ion_boost":
-			ion_boost_timer = 8.5
+			ion_boost_timer = ION_MAX_DURATION
 	AudioDirector.play_powerup()
+	_powerup_emit_accum = 0.0
+	powerup_collected.emit(kind)
 	_emit_powerups()
 
 
@@ -352,7 +366,7 @@ func predict_trajectory_points(num_steps: int = 18, step_dt: float = 0.055) -> P
 	var pace := GameState.get_effective_pace_multiplier()
 	var cruise := float(planet.get("cruise_speed", 7.8)) * (1.28 if ion_boost_timer > 0.0 else 1.0) * pace
 	var cd_mult := 0.72 if ion_boost_timer > 0.0 else 1.0
-	var wind_damp := 0.35 if gyro_timer > 0.0 else 1.0
+	var wind_damp := 0.0 if gyro_timer > 0.0 else 1.0
 
 	for _i in range(num_steps):
 		pts.append(Vector3(sim_pos.x, sim_pos.y, 0.0))
@@ -381,15 +395,25 @@ func _physics_process(delta: float) -> void:
 func _update_timers(delta: float) -> void:
 	if invuln_timer > 0.0:
 		invuln_timer = maxf(invuln_timer - delta, 0.0)
+	_gyro_deflect_pulse = maxf(_gyro_deflect_pulse - delta * 2.2, 0.0)
+	_gyro_deflect_cooldown = maxf(_gyro_deflect_cooldown - delta, 0.0)
 	if shield_timer > 0.0:
 		shield_timer = maxf(shield_timer - delta, 0.0)
 	if gyro_timer > 0.0:
 		gyro_timer = maxf(gyro_timer - delta, 0.0)
 	if ion_boost_timer > 0.0:
 		ion_boost_timer = maxf(ion_boost_timer - delta, 0.0)
+	var any_active := (shield_timer > 0.0) or (gyro_timer > 0.0) or (ion_boost_timer > 0.0)
 	var sig := "%d|%d|%d" % [ceili(shield_timer), ceili(gyro_timer), ceili(ion_boost_timer)]
-	if sig != _last_powerup_sig:
+	if any_active:
+		_powerup_emit_accum += delta
+		if _powerup_emit_accum >= 0.10 or sig != _last_powerup_sig:
+			_powerup_emit_accum = 0.0
+			_last_powerup_sig = sig
+			_emit_powerups()
+	elif sig != _last_powerup_sig:
 		_last_powerup_sig = sig
+		_powerup_emit_accum = 0.0
 		_emit_powerups()
 
 
@@ -410,21 +434,31 @@ func _step_planetary_physics(delta: float) -> void:
 		var cd_mult := 0.72 if ion_boost_timer > 0.0 else 1.0
 		var drag_accel := PlanetsData.compute_quadratic_drag(planet, velocity, global_position.y, cd_mult)
 		drag_force_n = drag_accel.length() * GameState.BIRD_MASS_KG
-		var wind_damp := 0.35 if gyro_timer > 0.0 else 1.0
-		current_wind = PlanetsData.sample_wind_shear(planet, global_position.y) * wind_damp
+		var raw_wind := PlanetsData.sample_wind_shear(planet, global_position.y)
 		var pid_phys := str(planet.get("id", ""))
 		if pid_phys == "earth_gale":
 			# Dynamic gale gust surge so players feel the storm pushing against wings
 			var gust := sin(_time * 1.9) * 1.15
-			current_wind += Vector2(-0.8 + gust * 0.65, gust * 0.85)
+			raw_wind += Vector2(-0.8 + gust * 0.65, gust * 0.85)
 		elif pid_phys == "mars":
 			# Thin-CO2 canyon dust-gust eddies
 			var mgust := sin(_time * 1.5) * 0.75
-			current_wind += Vector2(-0.55 + mgust * 0.5, cos(_time * 1.2) * 0.45) * wind_damp
+			raw_wind += Vector2(-0.55 + mgust * 0.5, cos(_time * 1.2) * 0.45)
+
+		if gyro_timer > 0.0:
+			# 100% nullification of crosswind gusts, turbulence jitter, & boss vortex suction
+			current_wind = Vector2.ZERO
+			if (raw_wind.length() > 0.65 or in_vortex_zone) and _gyro_deflect_cooldown <= 0.0:
+				_gyro_deflect_pulse = 1.0
+				_gyro_deflect_cooldown = 1.6
+				gyro_wind_deflected.emit()
+		else:
+			current_wind = raw_wind
+
 		velocity += (drag_accel + current_wind) * delta
 		velocity.x = lerpf(velocity.x, cruise + current_wind.x * 0.45, delta * 1.4)
 		if gyro_timer > 0.0:
-			velocity.y = lerpf(velocity.y, clampf(velocity.y, -4.5, 5.0), delta * 2.2)
+			velocity.y = lerpf(velocity.y, clampf(velocity.y, -4.2, 4.6), delta * 2.8)
 	else:
 		drag_force_n = 0.0
 		current_wind = Vector2.ZERO
@@ -505,11 +539,15 @@ func _update_visual_rig(delta: float) -> void:
 
 	if is_gameplay_active:
 		var target_pitch := clampf(atan2(velocity.y, maxf(velocity.x, 3.0)), -0.54, 0.48)
+		var bank := sin(_time * 2.6) * 0.06
+		if gyro_timer > 0.0:
+			# Gimbal stabilizer damps pitch oscillation & locks roll level
+			target_pitch = clampf(target_pitch * 0.45, -0.22, 0.22)
+			bank = 0.0
+		elif str(planet.get("id", "")) == "earth_gale":
+			bank += clampf(-current_wind.x * 0.09, -0.32, 0.32) + sin(_time * 5.2) * 0.08
 		var pitch_rate := 12.0 if velocity.y > 0.0 else 7.5
 		_rig_root.rotation.z = lerpf(_rig_root.rotation.z, target_pitch, clampf(delta * pitch_rate, 0.0, 1.0))
-		var bank := sin(_time * 2.6) * 0.06
-		if str(planet.get("id", "")) == "earth_gale":
-			bank += clampf(-current_wind.x * 0.09, -0.32, 0.32) + sin(_time * 5.2) * 0.08
 		_rig_root.rotation.x = lerpf(_rig_root.rotation.x, bank, clampf(delta * 6.0, 0.0, 1.0))
 	else:
 		var cine_pitch := -_peck_tilt * 0.58 if _peck_tilt > 0.001 else 0.04 * sin(_time * 1.4)
@@ -551,11 +589,17 @@ func _update_visual_rig(delta: float) -> void:
 			_shield_bubble.visible = shield_timer > 0.0
 			if _shield_bubble.visible:
 				_shield_bubble.scale = Vector3.ONE * (1.0 + sin(_time * 6.0) * 0.03)
-		if _gyro_ring:
-			_gyro_ring.visible = gyro_timer > 0.0
-			if _gyro_ring.visible:
-				_gyro_ring.rotation.y += delta * 4.2
-				_gyro_ring.rotation.x += delta * 2.1
+		if _gyro_gimbal_root:
+			_gyro_gimbal_root.visible = gyro_timer > 0.0
+			if _gyro_gimbal_root.visible:
+				# Outer gimbal remains locked to true horizontal horizon
+				_gyro_gimbal_root.rotation.z = -_rig_root.rotation.z
+				_gyro_gimbal_root.scale = Vector3.ONE * (1.0 + _gyro_deflect_pulse * 0.14)
+				if _gyro_inner_ring:
+					_gyro_inner_ring.rotation.y += delta * 2.6
+				if _gyro_ring_mat:
+					var base_c := Color(0.298, 0.910, 1.0)
+					_gyro_ring_mat.albedo_color = Color(base_c.lerp(Color.WHITE, _gyro_deflect_pulse * 0.75), lerpf(0.50, 0.85, _gyro_deflect_pulse))
 		if _booster_particles and is_gameplay_active:
 			_booster_particles.emitting = ion_boost_timer > 0.0
 
@@ -795,14 +839,43 @@ func _build_procedural_rig() -> void:
 	_shield_bubble.material_override = shield_mat
 	_suit_root.add_child(_shield_bubble)
 
-	_gyro_ring = MeshInstance3D.new()
-	_gyro_ring.visible = false
+	# Translucent Cyan Holographic Gimbal / Artificial-Horizon Ring
+	_gyro_gimbal_root = Node3D.new()
+	_gyro_gimbal_root.visible = false
+	_suit_root.add_child(_gyro_gimbal_root)
+
+	_gyro_ring_mat = _make_unshaded_mat(Color(0.298, 0.910, 1.0), 0.50)
+	_gyro_ring_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	_gyro_outer_ring = MeshInstance3D.new()
 	var gtorus := TorusMesh.new()
-	gtorus.inner_radius = 0.72
-	gtorus.outer_radius = 0.78
-	_gyro_ring.mesh = gtorus
-	_gyro_ring.material_override = _make_toon_mat(Color(1.0, 0.86, 0.34), 0.7, 0.5)
-	_suit_root.add_child(_gyro_ring)
+	gtorus.inner_radius = 0.78
+	gtorus.outer_radius = 0.82
+	gtorus.rings = 28
+	gtorus.ring_segments = 8
+	_gyro_outer_ring.mesh = gtorus
+	_gyro_outer_ring.material_override = _gyro_ring_mat
+	_gyro_gimbal_root.add_child(_gyro_outer_ring)
+
+	var hbar_mesh := BoxMesh.new()
+	hbar_mesh.size = Vector3(0.20, 0.03, 0.03)
+	for side_x in [-0.90, 0.90]:
+		var htick := MeshInstance3D.new()
+		htick.mesh = hbar_mesh
+		htick.position = Vector3(side_x, 0.0, 0.0)
+		htick.material_override = _gyro_ring_mat
+		_gyro_gimbal_root.add_child(htick)
+
+	_gyro_inner_ring = MeshInstance3D.new()
+	var ginner := TorusMesh.new()
+	ginner.inner_radius = 0.68
+	ginner.outer_radius = 0.71
+	ginner.rings = 24
+	ginner.ring_segments = 6
+	_gyro_inner_ring.mesh = ginner
+	_gyro_inner_ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	_gyro_inner_ring.material_override = _gyro_ring_mat
+	_gyro_gimbal_root.add_child(_gyro_inner_ring)
 
 	# 9. Thin Metal Exosuit Armor (ARMORED_EVA: Moon, Venus, Space Transits, Outer Giants)
 	_eva_armor_root = Node3D.new()
