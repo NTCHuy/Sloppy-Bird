@@ -9,6 +9,9 @@ extends Node3D
 signal stage_progress_changed(progress: float, in_boss: bool, boss_name: String, boss_phase: int, boss_progress: float)
 signal stage_cleared(planet_id: String, score: int, has_next: bool)
 signal stage_failed(planet_id: String, at_boss_checkpoint: bool)
+signal freeplay_failed(final_score: int, hi_score: int, is_new_record: bool, distance_m: int, biomes_visited: int)
+signal freeplay_biome_changed(biome_idx: int, biome_name: String, distance_m: int)
+signal critical_crosswind_changed(active: bool, strength: float)
 signal score_changed(score: int)
 signal visor_overlay_updated(data: Dictionary)
 
@@ -110,6 +113,94 @@ var _next_gyro_x: float = 58.0
 var _boss_gyro_toggle: bool = false
 var _carried_chapter_score: int = 0
 
+# Active Physical Wind Gust Zones
+var _gust_zones: Array[Dictionary] = []
+var _next_gust_x: float = 34.0
+
+# Earth Freeplay Mode (6 Endless Procedural Biomes)
+const FREEPLAY_BIOMES: Array[Dictionary] = [
+	{
+		"name": "Rural & Farmland",
+		"sky_top": Color(0.18, 0.50, 0.84),
+		"sky_mid": Color(0.50, 0.80, 0.92),
+		"sky_horizon": Color(0.98, 0.84, 0.56),
+		"bg_col": Color(0.46, 0.68, 0.52),
+		"mid_col": Color(0.28, 0.62, 0.30),
+		"floor_col": Color(0.36, 0.58, 0.24),
+		"cloud_col": Color(1.0, 0.98, 0.92, 0.88),
+		"gusty": false,
+	},
+	{
+		"name": "Coastal & Archipelago",
+		"sky_top": Color(0.14, 0.42, 0.80),
+		"sky_mid": Color(0.42, 0.77, 0.90),
+		"sky_horizon": Color(1.0, 0.75, 0.48),
+		"bg_col": Color(0.42, 0.62, 0.82),
+		"mid_col": Color(0.18, 0.58, 0.48),
+		"floor_col": Color(0.08, 0.46, 0.70),
+		"cloud_col": Color(1.0, 0.97, 0.92, 0.90),
+		"gusty": true,
+	},
+	{
+		"name": "Suburban & Industrial",
+		"sky_top": Color(0.22, 0.44, 0.74),
+		"sky_mid": Color(0.56, 0.72, 0.84),
+		"sky_horizon": Color(0.96, 0.74, 0.52),
+		"bg_col": Color(0.44, 0.50, 0.62),
+		"mid_col": Color(0.32, 0.42, 0.50),
+		"floor_col": Color(0.24, 0.30, 0.34),
+		"cloud_col": Color(0.94, 0.92, 0.90, 0.84),
+		"gusty": false,
+	},
+	{
+		"name": "Skyscraper Metropolitan",
+		"sky_top": Color(0.10, 0.20, 0.46),
+		"sky_mid": Color(0.34, 0.48, 0.74),
+		"sky_horizon": Color(0.98, 0.62, 0.42),
+		"bg_col": Color(0.22, 0.30, 0.48),
+		"mid_col": Color(0.14, 0.22, 0.38),
+		"floor_col": Color(0.10, 0.14, 0.24),
+		"cloud_col": Color(0.96, 0.86, 0.78, 0.78),
+		"gusty": true,
+	},
+	{
+		"name": "Dense Forests & Mountains",
+		"sky_top": Color(0.12, 0.34, 0.58),
+		"sky_mid": Color(0.38, 0.68, 0.78),
+		"sky_horizon": Color(0.84, 0.94, 0.88),
+		"bg_col": Color(0.36, 0.52, 0.66),
+		"mid_col": Color(0.14, 0.40, 0.28),
+		"floor_col": Color(0.08, 0.28, 0.18),
+		"cloud_col": Color(0.92, 0.98, 0.96, 0.85),
+		"gusty": true,
+	},
+	{
+		"name": "Desert & Canyons",
+		"sky_top": Color(0.18, 0.42, 0.78),
+		"sky_mid": Color(0.62, 0.72, 0.86),
+		"sky_horizon": Color(1.0, 0.74, 0.40),
+		"bg_col": Color(0.74, 0.44, 0.28),
+		"mid_col": Color(0.66, 0.30, 0.18),
+		"floor_col": Color(0.56, 0.24, 0.14),
+		"cloud_col": Color(1.0, 0.94, 0.80, 0.75),
+		"gusty": false,
+	},
+]
+var is_freeplay: bool = false
+var _freeplay_biome_idx: int = 0
+var _freeplay_biomes_visited: Dictionary = {}
+var _freeplay_last_dist_score: int = 0
+var _freeplay_backdrop: Node3D
+var _fp_bg_mat: StandardMaterial3D
+var _fp_mid_mat: StandardMaterial3D
+var _fp_floor_mat: StandardMaterial3D
+var _fp_cloud_mat: StandardMaterial3D
+var _fp_layers: Array[Dictionary] = []
+var _fp_clouds: Array[Node3D] = []
+var _fp_sky_top: Color = Color(0.18, 0.50, 0.84)
+var _fp_sky_mid: Color = Color(0.50, 0.80, 0.92)
+var _fp_sky_horizon: Color = Color(0.98, 0.84, 0.56)
+
 # Gameplay entities & pooled caches
 const GHOST_DOT_COUNT := 12
 var _obstacles: Array[Dictionary] = []
@@ -133,7 +224,9 @@ func _ready() -> void:
 	add_child(boss)
 
 	_init_act2_obstacle_cache()
+	_init_freeplay_biome_cache()
 	_build_coastal_cliffs_environment()
+	_build_freeplay_environment()
 	_build_space_planetary_environment()
 	_build_ghost_trajectory_arc()
 
@@ -150,6 +243,7 @@ func _ready() -> void:
 
 
 func start_title_backdrop() -> void:
+	is_freeplay = false
 	is_running_stage = false
 	in_boss_phase = false
 	_clear_dynamic_objects()
@@ -166,6 +260,7 @@ func launch_planet(planet_id: String, mode: GameState.LaunchMode) -> void:
 	if planet_id == "uranus" and mode == GameState.LaunchMode.BOSS_ENCOUNTER:
 		launch_planet("neptune", GameState.LaunchMode.BOSS_ENCOUNTER)
 		return
+	is_freeplay = false
 	current_planet_id = planet_id
 	current_planet = PlanetsData.get_planet(planet_id)
 	is_running_stage = false
@@ -184,10 +279,11 @@ func launch_planet(planet_id: String, mode: GameState.LaunchMode) -> void:
 	bird.configure_for_planet(current_planet, suit_tier)
 	bird.global_position = Vector3(0.0, 1.0, 0.0)
 	_stage_start_x = 0.0
-	_next_obstacle_x = 18.0
+	_next_obstacle_x = 26.0 if planet_id == "moon" else 18.0
 	_next_powerup_x = 29.0
 	_next_aerogel_x = 48.0
 	_next_gyro_x = 58.0
+	_next_gust_x = 34.0
 	_boss_aerogel_timer = 11.0
 	_boss_gyro_toggle = false
 
@@ -235,10 +331,46 @@ func launch_planet(planet_id: String, mode: GameState.LaunchMode) -> void:
 
 
 func retry_current_stage(from_boss_checkpoint: bool) -> void:
-	if from_boss_checkpoint and bool(current_planet.get("has_boss", false)):
+	if is_freeplay:
+		launch_earth_freeplay()
+	elif from_boss_checkpoint and bool(current_planet.get("has_boss", false)):
 		launch_planet(current_planet_id, GameState.LaunchMode.BOSS_ENCOUNTER)
 	else:
 		launch_planet(current_planet_id, GameState.LaunchMode.PLAY_CHAPTER)
+
+
+func launch_earth_freeplay() -> void:
+	is_freeplay = true
+	current_planet_id = "earth"
+	current_planet = PlanetsData.get_planet("earth")
+	is_running_stage = false
+	in_boss_phase = false
+	_finale_spawned = false
+	score = 0
+	_freeplay_last_dist_score = 0
+	_freeplay_biome_idx = 0
+	_freeplay_biomes_visited.clear()
+	_freeplay_biomes_visited[0] = true
+	score_changed.emit(score)
+	_clear_dynamic_objects()
+	boss.visible = false
+	cinema.hide_iasa_facility()
+
+	apply_planet_environment("earth")
+	_coastal_world.visible = false
+	_space_world.visible = false
+	if _freeplay_backdrop:
+		_freeplay_backdrop.visible = true
+	_apply_freeplay_palette_immediate(0)
+	bird.configure_for_planet(current_planet, 0)
+	bird.global_position = Vector3(0.0, 1.0, 0.0)
+	_stage_start_x = 0.0
+	_next_obstacle_x = 18.0
+	_next_powerup_x = 34.0
+	_next_gust_x = 42.0
+	AudioDirector.set_planet_soundscape("earth")
+	freeplay_biome_changed.emit(0, str(FREEPLAY_BIOMES[0]["name"]), 0)
+	cinema.play_stage_intro(current_planet)
 
 
 func launch_inter_act_transition(dest_planet_id: String) -> void:
@@ -333,8 +465,10 @@ func apply_planet_environment(planet_id: String) -> void:
 	var is_coastal := planet_id in ["earth", "earth_gale"]
 	var is_gale := (planet_id == "earth_gale")
 
-	_coastal_world.visible = is_coastal
-	_space_world.visible = not is_coastal
+	_coastal_world.visible = is_coastal and not is_freeplay
+	_space_world.visible = (not is_coastal) and not is_freeplay
+	if _freeplay_backdrop:
+		_freeplay_backdrop.visible = is_freeplay
 
 	if is_coastal:
 		_apply_coastal_palette(is_gale)
@@ -542,6 +676,9 @@ func _process(delta: float) -> void:
 	if _coastal_world.visible:
 		_coastal_world.global_position.x = bird.global_position.x
 		_update_coastal_parallax(delta)
+	if _freeplay_backdrop and _freeplay_backdrop.visible:
+		_freeplay_backdrop.global_position.x = bird.global_position.x
+		_update_freeplay_parallax(delta)
 	if _space_world.visible:
 		_space_world.global_position.x = bird.global_position.x
 		if _planet_mesh:
@@ -594,14 +731,51 @@ func _process(delta: float) -> void:
 		_emit_visor_overlay()
 
 	var dist := maxf(bird.global_position.x - _stage_start_x, 0.0)
+	if is_freeplay:
+		var dist_m := int(round(dist * 4.5))
+		var new_biome := int(floor(dist / 115.0)) % FREEPLAY_BIOMES.size()
+		if new_biome != _freeplay_biome_idx:
+			_freeplay_biome_idx = new_biome
+			_freeplay_biomes_visited[new_biome] = true
+		freeplay_biome_changed.emit(_freeplay_biome_idx, str(FREEPLAY_BIOMES[_freeplay_biome_idx]["name"]), dist_m)
+		_blend_freeplay_sky(delta)
+		var dist_pts := int(floor(dist / 8.0))
+		if dist_pts > _freeplay_last_dist_score:
+			score += (dist_pts - _freeplay_last_dist_score)
+			_freeplay_last_dist_score = dist_pts
+			score_changed.emit(score)
+		while _next_obstacle_x < bird.global_position.x + 32.0:
+			_spawn_freeplay_obstacle(_next_obstacle_x, _freeplay_biome_idx)
+			_next_obstacle_x += 12.0
+		if _next_powerup_x < bird.global_position.x + 26.0:
+			var fp_kinds := ["gyro_stabilizer", "ion_boost", "nanobot_patch"]
+			_spawn_powerup(_next_powerup_x, fp_kinds[_rng.randi_range(0, fp_kinds.size() - 1)])
+			_next_powerup_x += _rng.randf_range(30.0, 44.0)
+		if bool(FREEPLAY_BIOMES[_freeplay_biome_idx].get("gusty", false)) and _next_gust_x < bird.global_position.x + 30.0:
+			_spawn_gust_zone(_next_gust_x, _rng.randf_range(0.75, 1.10))
+			_next_gust_x += _rng.randf_range(34.0, 52.0)
+		elif _next_gust_x < bird.global_position.x + 12.0:
+			_next_gust_x = bird.global_position.x + 24.0
+		_update_obstacles(delta)
+		_update_powerups(delta)
+		_update_gust_zones(delta)
+		return
+
 	var target_dist := float(current_planet.get("stage_distance", 165.0))
 	var progress := clampf(dist / target_dist, 0.0, 1.0)
 	stage_progress_changed.emit(progress, false, "", 0, 0.0)
 
+	var spawn_ahead := 44.0 if current_planet_id == "moon" else 30.0
 	if dist < target_dist - 16.0:
-		while _next_obstacle_x < bird.global_position.x + 30.0:
+		while _next_obstacle_x < bird.global_position.x + spawn_ahead:
 			_spawn_obstacle_pair(_next_obstacle_x)
 			_next_obstacle_x += float(current_planet.get("obstacle_spacing", 12.2))
+		# Spawn physical gust corridors on windy worlds
+		if current_planet_id in ["earth_gale", "mars", "venus", "jupiter", "uranus", "neptune"]:
+			if _next_gust_x < bird.global_position.x + 28.0:
+				var gs := 1.15 if current_planet_id in ["earth_gale", "jupiter", "neptune"] else 0.85
+				_spawn_gust_zone(_next_gust_x, gs)
+				_next_gust_x += _rng.randf_range(32.0, 48.0)
 		# Act I has zero equipment / power-ups; Act II+ spawns physics power-ups
 		if not GameState.is_act_one(current_planet_id):
 			if _next_powerup_x < bird.global_position.x + 26.0:
@@ -616,6 +790,7 @@ func _process(delta: float) -> void:
 
 	_update_obstacles(delta)
 	_update_powerups(delta)
+	_update_gust_zones(delta)
 
 	if dist >= target_dist - 14.0 and not _finale_spawned:
 		_finale_spawned = true
@@ -732,8 +907,17 @@ func _on_boss_calmed() -> void:
 
 func _on_bird_defeated() -> void:
 	is_running_stage = false
+	bird.set_external_gust(Vector2.ZERO, 0.0)
+	critical_crosswind_changed.emit(false, 0.0)
 	cinema.trigger_shake(0.24)
-	stage_failed.emit(current_planet_id, GameState.checkpoint_at_boss)
+	if is_freeplay:
+		var is_new := GameState.record_high_score("freeplay_earth", score)
+		var hi := GameState.get_high_score("freeplay_earth")
+		var dist_m := int(round(maxf(bird.global_position.x - _stage_start_x, 0.0) * 4.5))
+		freeplay_failed.emit(score, hi, is_new, dist_m, _freeplay_biomes_visited.size())
+	else:
+		GameState.record_high_score(current_planet_id, score)
+		stage_failed.emit(current_planet_id, GameState.checkpoint_at_boss)
 
 
 func _spawn_obstacle_pair(x_pos: float) -> void:
@@ -3312,6 +3496,401 @@ func _scroll_parallax_layer(layer: Dictionary, scroll_base: float, delta: float)
 			tile.position.x += w * 2.0
 
 
+func _spawn_gust_zone(x_pos: float, strength: float) -> void:
+	var half_w := 5.5
+	var center_y := _rng.randf_range(-1.8, 2.6)
+	var half_h := 2.45
+	var root := Node3D.new()
+	root.position = Vector3(x_pos, center_y, 0.0)
+	add_child(root)
+
+	var ribbons: Array[MeshInstance3D] = []
+	for i in range(6):
+		var rb := MeshInstance3D.new()
+		rb.mesh = _act2_mesh_cache["gust_ribbon"]
+		rb.material_override = _act2_mat_cache["gust_ribbon_mat"]
+		rb.position = Vector3(
+			_rng.randf_range(-half_w * 0.6, half_w * 0.6),
+			_rng.randf_range(-half_h * 0.8, half_h * 0.8),
+			_rng.randf_range(-1.4, 1.4)
+		)
+		root.add_child(rb)
+		ribbons.append(rb)
+
+	_gust_zones.append({
+		"node": root,
+		"ribbons": ribbons,
+		"x": x_pos,
+		"half_w": half_w,
+		"y": center_y,
+		"half_h": half_h,
+		"strength": strength,
+		"entered": false,
+	})
+
+
+func _update_gust_zones(delta: float) -> void:
+	var bx := bird.global_position.x
+	var by := bird.global_position.y
+	var in_any := false
+	var active_vec := Vector2.ZERO
+	var active_str := 0.0
+
+	var idx := _gust_zones.size() - 1
+	while idx >= 0:
+		var gz: Dictionary = _gust_zones[idx]
+		var gx: float = float(gz["x"])
+		var hw: float = float(gz["half_w"])
+		var gy: float = float(gz["y"])
+		var hh: float = float(gz["half_h"])
+		var st: float = float(gz["strength"])
+		var rbs: Array = gz["ribbons"]
+		for rnode in rbs:
+			if is_instance_valid(rnode):
+				rnode.position.x -= (18.0 + st * 8.0) * delta
+				if rnode.position.x < -hw:
+					rnode.position.x = hw
+
+		if absf(bx - gx) < hw and absf(by - gy) < hh:
+			in_any = true
+			active_str = maxf(active_str, st)
+			active_vec = Vector2(-7.8 * st, sin(_anim_time * 9.0) * 2.4 * st)
+			if not bool(gz["entered"]):
+				gz["entered"] = true
+				if bird.gyro_timer <= 0.0:
+					AudioDirector.play_wind_gust_roar(st)
+					cinema.add_trauma(0.42 * st)
+			if bird.gyro_timer <= 0.0:
+				cinema.add_trauma(delta * 0.55 * st)
+		elif gx < bx - 22.0:
+			var gnode: Node3D = gz["node"]
+			if is_instance_valid(gnode):
+				gnode.queue_free()
+			_gust_zones.remove_at(idx)
+		idx -= 1
+
+	if in_any:
+		bird.set_external_gust(active_vec, active_str)
+		critical_crosswind_changed.emit(bird.gyro_timer <= 0.0, active_str)
+	else:
+		bird.set_external_gust(Vector2.ZERO, 0.0)
+		critical_crosswind_changed.emit(false, 0.0)
+
+
+func _init_freeplay_biome_cache() -> void:
+	# Shared Gust Corridor Ribbon
+	var gbox := BoxMesh.new()
+	gbox.size = Vector3(3.4, 0.065, 0.04)
+	_act2_mesh_cache["gust_ribbon"] = gbox
+	_act2_mat_cache["gust_ribbon_mat"] = _make_unshaded_mat(Color(0.84, 0.97, 1.0, 0.56))
+
+	# Shared Freeplay Unit Primitives
+	_act2_mesh_cache["fp_box_unit"] = BoxMesh.new()
+	_act2_mesh_cache["fp_cyl_8"] = _make_unit_cyl(0.5, 0.5, 8, 1.0)
+	_act2_mesh_cache["fp_cone_6"] = _make_unit_cyl(0.08, 0.68, 6, 1.0)
+	_act2_mesh_cache["fp_spire_4"] = _make_unit_cyl(0.18, 0.92, 4, 1.0)
+	_act2_mesh_cache["fp_sail_tri"] = _make_unit_cyl(0.04, 0.72, 3, 1.0)
+
+	# Shared Freeplay Materials across all 6 Biomes
+	var fp_cols := {
+		"fp_barn_red": Color(0.82, 0.22, 0.18),
+		"fp_hay_gold": Color(0.94, 0.78, 0.34),
+		"fp_white": Color(0.96, 0.97, 1.0),
+		"fp_dark_sil": Color(0.16, 0.20, 0.28),
+		"fp_basalt": Color(0.32, 0.35, 0.44),
+		"fp_turf": Color(0.22, 0.72, 0.46),
+		"fp_brick": Color(0.68, 0.30, 0.24),
+		"fp_steel": Color(0.58, 0.66, 0.76),
+		"fp_water_tower": Color(0.44, 0.72, 0.88),
+		"fp_glass": Color(0.24, 0.56, 0.84),
+		"fp_crane_yellow": Color(0.98, 0.76, 0.18),
+		"fp_neon_cyan": Color(0.32, 0.94, 1.0),
+		"fp_pine": Color(0.12, 0.42, 0.26),
+		"fp_granite": Color(0.46, 0.50, 0.58),
+		"fp_snow": Color(0.94, 0.97, 1.0),
+		"fp_mesa": Color(0.76, 0.34, 0.20),
+		"fp_ochre": Color(0.92, 0.58, 0.32),
+		"fp_cactus": Color(0.22, 0.54, 0.30),
+	}
+	for fkey in fp_cols.keys():
+		var fcol: Color = fp_cols[fkey]
+		if fkey in ["fp_neon_cyan", "fp_snow"]:
+			_act2_mat_cache[fkey] = _make_unshaded_mat(fcol)
+		else:
+			_act2_mat_cache[fkey] = _make_flat_toon_mat(fcol, 0.42)
+
+
+func _build_freeplay_environment() -> void:
+	_freeplay_backdrop = Node3D.new()
+	_freeplay_backdrop.name = "FreeplayBackdrop"
+	_freeplay_backdrop.visible = false
+	add_child(_freeplay_backdrop)
+
+	var tile_w := 96.0
+	_fp_floor_mat = _make_unshaded_mat(Color(0.36, 0.58, 0.24))
+	var fp_floor := MeshInstance3D.new()
+	var fpl := PlaneMesh.new()
+	fpl.size = Vector2(240.0, 120.0)
+	fp_floor.mesh = fpl
+	fp_floor.position = Vector3(0.0, -6.24, -34.0)
+	fp_floor.material_override = _fp_floor_mat
+	_freeplay_backdrop.add_child(fp_floor)
+
+	_fp_bg_mat = _make_unshaded_mat(Color(0.46, 0.68, 0.52))
+	_fp_bg_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_fp_mid_mat = _make_unshaded_mat(Color(0.28, 0.62, 0.30))
+	_fp_mid_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var specs := [
+		{"z": -44.0, "y": -6.2, "amp": 7.2, "freq": 0.11, "speed": 0.08, "mat": _fp_bg_mat},
+		{"z": -20.0, "y": -6.2, "amp": 4.2, "freq": 0.18, "speed": 0.26, "mat": _fp_mid_mat},
+	]
+	for sp in specs:
+		var rmesh := _build_ridge_mesh(tile_w, float(sp["amp"]), float(sp["freq"]))
+		var tiles: Array[Node3D] = []
+		for t_idx in range(2):
+			var holder := Node3D.new()
+			holder.position = Vector3((float(t_idx) - 0.5) * tile_w, float(sp["y"]), float(sp["z"]))
+			var mi := MeshInstance3D.new()
+			mi.mesh = rmesh
+			mi.material_override = sp["mat"]
+			holder.add_child(mi)
+			_freeplay_backdrop.add_child(holder)
+			tiles.append(holder)
+		_fp_layers.append({"tiles": tiles, "width": tile_w, "speed": float(sp["speed"])})
+
+	_fp_cloud_mat = _make_unshaded_mat(Color(1.0, 0.98, 0.92, 0.88))
+	for i in range(8):
+		var cnode := Node3D.new()
+		cnode.position = Vector3(-36.0 + float(i) * 10.5, _rng.randf_range(2.6, 6.2), _rng.randf_range(-46.0, -28.0))
+		var puff := MeshInstance3D.new()
+		var sph := SphereMesh.new()
+		sph.radius = _rng.randf_range(1.6, 2.4)
+		sph.height = sph.radius * 1.1
+		puff.mesh = sph
+		puff.scale = Vector3(2.4, 0.55, 0.55)
+		puff.material_override = _fp_cloud_mat
+		cnode.add_child(puff)
+		_freeplay_backdrop.add_child(cnode)
+		_fp_clouds.append(cnode)
+
+
+func _apply_freeplay_palette_immediate(idx: int) -> void:
+	var b: Dictionary = FREEPLAY_BIOMES[idx % FREEPLAY_BIOMES.size()]
+	_fp_sky_top = b["sky_top"]
+	_fp_sky_mid = b["sky_mid"]
+	_fp_sky_horizon = b["sky_horizon"]
+	if _fp_bg_mat:
+		_fp_bg_mat.albedo_color = b["bg_col"]
+	if _fp_mid_mat:
+		_fp_mid_mat.albedo_color = b["mid_col"]
+	if _fp_floor_mat:
+		_fp_floor_mat.albedo_color = b["floor_col"]
+	if _fp_cloud_mat:
+		_fp_cloud_mat.albedo_color = b["cloud_col"]
+
+
+func _blend_freeplay_sky(delta: float) -> void:
+	var b: Dictionary = FREEPLAY_BIOMES[_freeplay_biome_idx % FREEPLAY_BIOMES.size()]
+	var k := clampf(delta * 1.4, 0.0, 1.0)
+	_fp_sky_top = _fp_sky_top.lerp(b["sky_top"], k)
+	_fp_sky_mid = _fp_sky_mid.lerp(b["sky_mid"], k)
+	_fp_sky_horizon = _fp_sky_horizon.lerp(b["sky_horizon"], k)
+	if _fp_bg_mat:
+		_fp_bg_mat.albedo_color = _fp_bg_mat.albedo_color.lerp(b["bg_col"], k)
+	if _fp_mid_mat:
+		_fp_mid_mat.albedo_color = _fp_mid_mat.albedo_color.lerp(b["mid_col"], k)
+	if _fp_floor_mat:
+		_fp_floor_mat.albedo_color = _fp_floor_mat.albedo_color.lerp(b["floor_col"], k)
+	if _fp_cloud_mat:
+		_fp_cloud_mat.albedo_color = _fp_cloud_mat.albedo_color.lerp(b["cloud_col"], k)
+	var env := world_env.environment
+	if env and env.sky and env.sky.sky_material is ShaderMaterial:
+		var sm := env.sky.sky_material as ShaderMaterial
+		sm.set_shader_parameter("zenith_color", _fp_sky_top)
+		sm.set_shader_parameter("mid_sky_color", _fp_sky_mid)
+		sm.set_shader_parameter("horizon_color", _fp_sky_horizon)
+		sm.set_shader_parameter("ground_color", _fp_floor_mat.albedo_color if _fp_floor_mat else Color(0.2, 0.4, 0.2))
+
+
+func _update_freeplay_parallax(delta: float) -> void:
+	var scroll := maxf(bird.velocity.x, 3.0) if is_running_stage else 2.2
+	bird.effective_scroll_speed = scroll
+	for layer in _fp_layers:
+		_scroll_parallax_layer(layer, scroll, delta)
+	for cn in _fp_clouds:
+		cn.position.x -= scroll * 0.08 * delta
+		if cn.position.x < -46.0:
+			cn.position.x = 46.0
+
+
+func _spawn_freeplay_obstacle(x_pos: float, biome_idx: int) -> void:
+	var gap_h := 4.4
+	var gap_y := _rng.randf_range(-1.8, 2.3)
+	var half_gap := gap_h * 0.5
+	var floor_y := -6.2
+	var bot_h := maxf((gap_y - half_gap) - floor_y, 1.8)
+	var top_bot_y := gap_y + half_gap
+	var top_h := maxf(8.5 - top_bot_y, 1.8)
+
+	var bot_root: Node3D
+	var top_root: Node3D
+	match biome_idx % 6:
+		0:
+			bot_root = _make_fp_rural_obstacle(bot_h, false)
+			top_root = _make_fp_rural_obstacle(top_h, true)
+		1:
+			bot_root = _make_fp_coastal_obstacle(bot_h, false)
+			top_root = _make_fp_coastal_obstacle(top_h, true)
+		2:
+			bot_root = _make_fp_suburban_obstacle(bot_h, false)
+			top_root = _make_fp_suburban_obstacle(top_h, true)
+		3:
+			bot_root = _make_fp_metro_obstacle(bot_h, false)
+			top_root = _make_fp_metro_obstacle(top_h, true)
+		4:
+			bot_root = _make_fp_forest_obstacle(bot_h, false)
+			top_root = _make_fp_forest_obstacle(top_h, true)
+		_:
+			bot_root = _make_fp_desert_obstacle(bot_h, false)
+			top_root = _make_fp_desert_obstacle(top_h, true)
+
+	bot_root.position = Vector3(x_pos, floor_y + bot_h * 0.5, 0.0)
+	add_child(bot_root)
+	top_root.position = Vector3(x_pos, top_bot_y + top_h * 0.5, 0.0)
+	add_child(top_root)
+
+	_obstacles.append({
+		"x": x_pos,
+		"gap_y": gap_y,
+		"half_gap": half_gap,
+		"top": top_root,
+		"bot": bot_root,
+		"guide": null,
+		"scored": false,
+	})
+
+
+func _make_fp_rural_obstacle(height: float, inverted: bool) -> Node3D:
+	## Biome 1: Red barn / hay bales / farm windmill tower
+	var root := Node3D.new()
+	var body := MeshInstance3D.new()
+	body.mesh = _act2_mesh_cache["fp_box_unit"]
+	body.scale = Vector3(1.55, height * 0.78, 1.35)
+	body.position = Vector3(0.0, (height * 0.11) if inverted else (-height * 0.11), 0.0)
+	body.material_override = _act2_mat_cache["fp_barn_red" if not inverted else "fp_hay_gold"]
+	root.add_child(body)
+
+	var cap := MeshInstance3D.new()
+	cap.mesh = _act2_mesh_cache["fp_cone_6"]
+	cap.scale = Vector3(1.5, height * 0.28, 1.4)
+	cap.position = Vector3(0.0, (-height * 0.38) if inverted else (height * 0.38), 0.0)
+	if inverted:
+		cap.rotation.z = PI
+	cap.material_override = _act2_mat_cache["fp_white"]
+	root.add_child(cap)
+	return root
+
+
+func _make_fp_coastal_obstacle(height: float, inverted: bool) -> Node3D:
+	## Biome 2: Sea cliff + white/red lighthouse or sailboat silhouette
+	var root := Node3D.new()
+	var cliff := MeshInstance3D.new()
+	cliff.mesh = _act2_mesh_cache["fp_cyl_8"]
+	cliff.scale = Vector3(1.65, height * 0.85, 1.5)
+	cliff.material_override = _act2_mat_cache["fp_basalt" if not inverted else "fp_white"]
+	root.add_child(cliff)
+
+	var top_p := MeshInstance3D.new()
+	top_p.mesh = _act2_mesh_cache["fp_sail_tri" if inverted else "fp_cone_6"]
+	top_p.scale = Vector3(1.3, height * 0.25, 1.3)
+	top_p.position = Vector3(0.0, (-height * 0.42) if inverted else (height * 0.42), 0.0)
+	if inverted:
+		top_p.rotation.z = PI
+	top_p.material_override = _act2_mat_cache["fp_turf" if not inverted else "fp_barn_red"]
+	root.add_child(top_p)
+	return root
+
+
+func _make_fp_suburban_obstacle(height: float, inverted: bool) -> Node3D:
+	## Biome 3: Water tower / brick factory smokestack & industrial steel
+	var root := Node3D.new()
+	var stack := MeshInstance3D.new()
+	stack.mesh = _act2_mesh_cache["fp_cyl_8"]
+	stack.scale = Vector3(1.35, height * 0.72, 1.35)
+	stack.position = Vector3(0.0, (height * 0.14) if inverted else (-height * 0.14), 0.0)
+	stack.material_override = _act2_mat_cache["fp_brick" if not inverted else "fp_steel"]
+	root.add_child(stack)
+
+	var tank := MeshInstance3D.new()
+	tank.mesh = _act2_mesh_cache["fp_cyl_8"]
+	tank.scale = Vector3(1.95, height * 0.30, 1.95)
+	tank.position = Vector3(0.0, (-height * 0.35) if inverted else (height * 0.35), 0.0)
+	tank.material_override = _act2_mat_cache["fp_water_tower"]
+	root.add_child(tank)
+	return root
+
+
+func _make_fp_metro_obstacle(height: float, inverted: bool) -> Node3D:
+	## Biome 4: Glass skyscraper with glowing neon trim & crane jib
+	var root := Node3D.new()
+	var tower := MeshInstance3D.new()
+	tower.mesh = _act2_mesh_cache["fp_box_unit"]
+	tower.scale = Vector3(1.52, height, 1.42)
+	tower.material_override = _act2_mat_cache["fp_glass"]
+	root.add_child(tower)
+
+	var neon := MeshInstance3D.new()
+	neon.mesh = _act2_mesh_cache["fp_box_unit"]
+	neon.scale = Vector3(1.62, 0.22, 1.50)
+	neon.position = Vector3(0.0, (-height * 0.44) if inverted else (height * 0.44), 0.0)
+	neon.material_override = _act2_mat_cache["fp_neon_cyan" if not inverted else "fp_crane_yellow"]
+	root.add_child(neon)
+	return root
+
+
+func _make_fp_forest_obstacle(height: float, inverted: bool) -> Node3D:
+	## Biome 5: Conifer pine tree spires & snow-capped alpine granite peaks
+	var root := Node3D.new()
+	var peak := MeshInstance3D.new()
+	peak.mesh = _act2_mesh_cache["fp_cone_6"]
+	peak.scale = Vector3(1.85, height, 1.75)
+	if inverted:
+		peak.rotation.z = PI
+	peak.material_override = _act2_mat_cache["fp_pine" if not inverted else "fp_granite"]
+	root.add_child(peak)
+
+	var snow := MeshInstance3D.new()
+	snow.mesh = _act2_mesh_cache["fp_cone_6"]
+	snow.scale = Vector3(0.95, height * 0.32, 0.95)
+	snow.position = Vector3(0.0, (-height * 0.34) if inverted else (height * 0.34), 0.0)
+	if inverted:
+		snow.rotation.z = PI
+	snow.material_override = _act2_mat_cache["fp_snow"]
+	root.add_child(snow)
+	return root
+
+
+func _make_fp_desert_obstacle(height: float, inverted: bool) -> Node3D:
+	## Biome 6: Layered red-sandstone mesas & desert saguaro silhouettes
+	var root := Node3D.new()
+	var mesa := MeshInstance3D.new()
+	mesa.mesh = _act2_mesh_cache["fp_spire_4"]
+	mesa.scale = Vector3(1.65, height * 0.88, 1.55)
+	if inverted:
+		mesa.rotation.z = PI
+	mesa.material_override = _act2_mat_cache["fp_mesa"]
+	root.add_child(mesa)
+
+	var cap := MeshInstance3D.new()
+	cap.mesh = _act2_mesh_cache["fp_box_unit"]
+	cap.scale = Vector3(1.42, 0.28, 1.32)
+	cap.position = Vector3(0.0, (-height * 0.44) if inverted else (height * 0.44), 0.0)
+	cap.material_override = _act2_mat_cache["fp_ochre" if not inverted else "fp_cactus"]
+	root.add_child(cap)
+	return root
+
+
 func _make_flat_toon_mat(col: Color, rim_amt: float = 0.4) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
@@ -3343,8 +3922,16 @@ func _clear_obstacles_only() -> void:
 			if ob[key] != null and is_instance_valid(ob[key]):
 				ob[key].queue_free()
 	_obstacles.clear()
+	for gz in _gust_zones:
+		var gnode: Node3D = gz.get("node")
+		if gnode != null and is_instance_valid(gnode):
+			gnode.queue_free()
+	_gust_zones.clear()
+	if bird:
+		bird.set_external_gust(Vector2.ZERO, 0.0)
+	critical_crosswind_changed.emit(false, 0.0)
 	_blinking_beacons.clear()
-	_turbine_rotors = _turbine_rotors.filter(func(r): return is_instance_valid(r) and r.is_inside_tree() and _coastal_world.is_ancestor_of(r))
+	_turbine_rotors = _turbine_rotors.filter(func(r): return is_instance_valid(r) and r.is_inside_tree() and (_coastal_world.is_ancestor_of(r) or (_freeplay_backdrop != null and _freeplay_backdrop.is_ancestor_of(r))))
 
 
 func _clear_dynamic_objects() -> void:

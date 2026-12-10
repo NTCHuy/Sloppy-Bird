@@ -10,8 +10,10 @@ signal debug_unlock_changed(unlocked: bool)
 signal suit_state_changed(state: int)
 signal act_two_unlocked_changed(unlocked: bool)
 signal act_four_preview_unlocked_changed(unlocked: bool)
+signal high_scores_changed
 
 const SAVE_PATH := "user://save.json"
+const SAVE_CFG_PATH := "user://save_data.cfg"
 const BIRD_MASS_KG := 10.0
 
 enum LaunchMode {
@@ -36,8 +38,10 @@ var story_furthest_chapter: int = 1
 var completed_planets: Dictionary = {}
 var unlocked_logbook: Dictionary = {}
 var best_scores: Dictionary = {}
+var high_scores: Dictionary = {}
 var act_two_unlocked: bool = false
 var act_four_preview_unlocked: bool = false
+var is_freeplay_mode: bool = false
 
 # Hidden debug toggle (F12): never saved, never active by default.
 var debug_unlock_all: bool = false
@@ -57,6 +61,7 @@ var checkpoint_at_boss: bool = false
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	load_save()
+	load_high_scores()
 	if unlocked_logbook.is_empty():
 		unlocked_logbook["earth"] = true
 
@@ -159,6 +164,7 @@ func get_bird_weight_kg(gravity_m_s2: float) -> float:
 
 
 func start_story_from_beginning() -> void:
+	is_freeplay_mode = false
 	current_planet_id = "earth"
 	launch_mode = LaunchMode.PLAY_CHAPTER
 	set_suit_state(SuitState.BARE)
@@ -168,7 +174,18 @@ func start_story_from_beginning() -> void:
 	state_changed.emit()
 
 
+func start_earth_freeplay() -> void:
+	is_freeplay_mode = true
+	current_planet_id = "earth"
+	launch_mode = LaunchMode.PLAY_CHAPTER
+	set_suit_state(SuitState.BARE)
+	checkpoint_at_boss = false
+	reset_run_stats()
+	state_changed.emit()
+
+
 func continue_story() -> void:
+	is_freeplay_mode = false
 	var Planets = load("res://data/planets.gd")
 	var order: Array[String] = Planets.PLAYABLE_ORDER
 	var idx := clampi(story_furthest_chapter - 1, 0, order.size() - 1)
@@ -186,6 +203,7 @@ func continue_story() -> void:
 
 
 func select_chapter_launch(planet_id: String, mode: LaunchMode) -> void:
+	is_freeplay_mode = false
 	if not is_planet_unlocked(planet_id):
 		current_planet_id = "earth"
 		launch_mode = LaunchMode.PLAY_CHAPTER
@@ -241,6 +259,43 @@ func set_audio_muted(muted: bool) -> void:
 
 func has_saved_story() -> bool:
 	return story_furthest_chapter > 1 or not completed_planets.is_empty()
+
+
+func get_high_score(world_key: String) -> int:
+	return maxi(int(high_scores.get(world_key, 0)), int(best_scores.get(world_key, 0)))
+
+
+func record_high_score(world_key: String, new_score: int) -> bool:
+	var prev := get_high_score(world_key)
+	if new_score > prev:
+		high_scores[world_key] = new_score
+		best_scores[world_key] = new_score
+		save_high_scores()
+		save_game()
+		high_scores_changed.emit()
+		return true
+	return false
+
+
+func save_high_scores() -> void:
+	var cfg := ConfigFile.new()
+	for k in high_scores.keys():
+		cfg.set_value("high_scores", str(k), int(high_scores[k]))
+	cfg.save(SAVE_CFG_PATH)
+
+
+func load_high_scores() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(SAVE_CFG_PATH) == OK and cfg.has_section("high_scores"):
+		for k in cfg.get_section_keys("high_scores"):
+			var v: int = int(cfg.get_value("high_scores", k, 0))
+			high_scores[str(k)] = v
+			if v > int(best_scores.get(str(k), 0)):
+				best_scores[str(k)] = v
+	for bk in best_scores.keys():
+		var bv: int = int(best_scores[bk])
+		if bv > int(high_scores.get(str(bk), 0)):
+			high_scores[str(bk)] = bv
 
 
 func save_game() -> void:

@@ -6,6 +6,7 @@ extends CanvasLayer
 ## unless the hidden F12 debug unlock toggle is pressed.
 
 signal play_story_requested
+signal freeplay_requested
 signal continue_story_requested
 signal chapter_launch_requested(planet_id: String, mode: GameState.LaunchMode)
 signal settings_requested
@@ -29,6 +30,7 @@ const ComingSoonArtScript = preload("res://ui/coming_soon_art.gd")
 
 var _landing_root: Control
 var _continue_btn: Button
+var _freeplay_btn: Button
 var _logbook_btn: Button
 var _chapters_modal: Control
 var _chapters_header_tag: Label
@@ -42,6 +44,7 @@ func _ready() -> void:
 	GameState.debug_unlock_changed.connect(_on_debug_unlock_changed)
 	GameState.act_two_unlocked_changed.connect(_on_debug_unlock_changed)
 	GameState.act_four_preview_unlocked_changed.connect(_on_debug_unlock_changed)
+	GameState.high_scores_changed.connect(refresh)
 	refresh()
 
 
@@ -52,6 +55,9 @@ func _on_debug_unlock_changed(_unlocked: bool) -> void:
 func refresh() -> void:
 	if _continue_btn:
 		_continue_btn.visible = GameState.has_saved_story()
+	if _freeplay_btn:
+		var fp_hi := GameState.get_high_score("freeplay_earth")
+		_freeplay_btn.text = "FREEPLAY MODE · HI %d" % fp_hi if fp_hi > 0 else "FREEPLAY MODE"
 	if _logbook_btn:
 		_logbook_btn.visible = true
 	if _chapters_header_tag:
@@ -138,9 +144,13 @@ func _build_ui() -> void:
 	_continue_btn.pressed.connect(func(): continue_story_requested.emit())
 	btn_col.add_child(_continue_btn)
 
-	var play_btn := _make_menu_button("Play", true)
+	var play_btn := _make_menu_button("STORY MODE", true)
 	play_btn.pressed.connect(func(): play_story_requested.emit())
 	btn_col.add_child(play_btn)
+
+	_freeplay_btn = _make_menu_button("FREEPLAY MODE", true)
+	_freeplay_btn.pressed.connect(func(): freeplay_requested.emit())
+	btn_col.add_child(_freeplay_btn)
 
 	var chap_btn := _make_menu_button("Chapters", false)
 	chap_btn.pressed.connect(open_chapters)

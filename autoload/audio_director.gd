@@ -21,6 +21,7 @@ var _target_ambient_gain: float = 0.18
 # Wind, Rain & Re-entry plasma noise synthesis state
 var _wind_intensity: float = 0.0
 var _target_wind: float = 0.0
+var _gust_boost: float = 0.0
 var _airspeed_wind: float = 0.0
 var _target_airspeed_wind: float = 0.0
 var _rain_intensity: float = 0.0
@@ -69,6 +70,7 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_wind_intensity = move_toward(_wind_intensity, _target_wind, delta * 1.8)
+	_gust_boost = move_toward(_gust_boost, 0.0, delta * 0.9)
 	_airspeed_wind = move_toward(_airspeed_wind, _target_airspeed_wind, delta * 2.4)
 	_rain_intensity = move_toward(_rain_intensity, _target_rain, delta * 1.2)
 	_plasma_intensity = move_toward(_plasma_intensity, _target_plasma, delta * 2.2)
@@ -151,6 +153,21 @@ func set_airspeed(speed: float, is_airless: bool) -> void:
 
 func set_rain_intensity(amount: float) -> void:
 	_target_rain = clampf(amount, 0.0, 1.0)
+
+
+func play_wind_gust_roar(intensity: float = 1.0) -> void:
+	var s := clampf(intensity, 0.4, 1.8)
+	_gust_boost = maxf(_gust_boost, clampf(s * 0.55, 0.25, 0.85))
+	_add_voice({
+		"type": "gust_roar",
+		"freq": 115.0,
+		"freq_end": 420.0 * clampf(s, 0.8, 1.6),
+		"age": 0.0,
+		"dur": 1.15,
+		"vol": clampf(0.36 * s, 0.20, 0.56),
+		"phase": 0.0,
+		"lp": 0.0,
+	})
 
 
 func play_flap(pitch_scale: float = 1.0) -> void:
@@ -354,7 +371,7 @@ func _fill_ambient_buffer() -> void:
 		pad *= _ambient_gain * swell
 
 		# Filtered wind (base + airspeed rush) + Chapter 2 storm rain + plasma roar
-		var eff_wind := clampf(_wind_intensity + _airspeed_wind, 0.0, 1.2)
+		var eff_wind := clampf(_wind_intensity + _airspeed_wind + _gust_boost, 0.0, 1.5)
 		var white := _rng.randf_range(-1.0, 1.0)
 		var cutoff := clampf(0.03 + eff_wind * 0.13 + _plasma_intensity * 0.36, 0.02, 0.65)
 		_lp_state += cutoff * (white - _lp_state)
@@ -414,6 +431,15 @@ func _fill_sfx_buffer() -> void:
 				lp += 0.14 * (_rng.randf_range(-1.0, 1.0) - lp)
 				v["lp"] = lp
 				sig = lp * 0.85 + sin(v["phase"]) * 0.25
+			elif vtype == "gust_roar":
+				env = pow(sin(t * PI), 1.15)
+				var f_gr := lerpf(v["freq"], v["freq_end"], t)
+				v["phase"] = fmod(v["phase"] + f_gr * inv_rate * TAU, TAU)
+				var lp_gr: float = float(v.get("lp", 0.0))
+				var cut := lerpf(0.08, 0.34, sin(t * PI))
+				lp_gr += cut * (_rng.randf_range(-1.0, 1.0) - lp_gr)
+				v["lp"] = lp_gr
+				sig = lp_gr * 0.92 + sin(v["phase"]) * 0.28
 			elif vtype == "squeak":
 				env = sin(t * PI) * (0.65 + 0.35 * sin(t * 18.0 * TAU))
 				var f_sq := lerpf(v["freq"], v["freq_end"], t) + sin(t * 22.0 * TAU) * 35.0

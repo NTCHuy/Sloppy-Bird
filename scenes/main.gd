@@ -13,6 +13,7 @@ const DebugOverlayScript = preload("res://ui/debug_overlay.gd")
 
 func _ready() -> void:
 	title_screen.play_story_requested.connect(_on_play_story)
+	title_screen.freeplay_requested.connect(_on_freeplay_requested)
 	title_screen.continue_story_requested.connect(_on_continue_story)
 	title_screen.chapter_launch_requested.connect(_on_chapter_launch)
 	title_screen.settings_requested.connect(settings_modal.open_modal)
@@ -23,10 +24,14 @@ func _ready() -> void:
 	stage.bird.powerup_collected.connect(hud.show_powerup_callout)
 	stage.bird.gyro_wind_deflected.connect(hud.show_gyro_deflect_flash)
 	stage.bird.thermal_saturation_pulse.connect(hud.show_thermal_saturation_warning)
+	stage.bird.critical_crosswind_alert.connect(hud.set_critical_crosswind)
 	stage.score_changed.connect(hud.update_score)
 	stage.stage_progress_changed.connect(hud.update_stage_progress)
 	stage.visor_overlay_updated.connect(hud.update_visor_overlay)
+	stage.freeplay_biome_changed.connect(hud.set_freeplay_biome)
+	stage.critical_crosswind_changed.connect(hud.set_critical_crosswind)
 	stage.stage_failed.connect(_on_stage_failed)
+	stage.freeplay_failed.connect(_on_freeplay_failed)
 	stage.stage_cleared.connect(_on_stage_cleared)
 
 	stage.cinema.cutscene_started.connect(_on_cutscene_started)
@@ -56,6 +61,22 @@ func _on_play_story() -> void:
 	_launch_current_state()
 
 
+func _on_freeplay_requested() -> void:
+	GameState.start_earth_freeplay()
+	title_screen.visible = false
+	hud.hide_defeat()
+	hud.hide_freeplay_summary()
+	hud.hide_act_one_complete()
+	hud.hide_act_two_unlocked()
+	hud.hide_act_two_complete()
+	hud.hide_act_three_complete()
+	hud.set_hud_mode(false, true)
+	hud.set_high_score(GameState.get_high_score("freeplay_earth"))
+	hud.set_gameplay_pausable(false)
+	hud.set_hud_visible(false)
+	stage.launch_earth_freeplay()
+
+
 func _on_continue_story() -> void:
 	GameState.continue_story()
 	_launch_current_state()
@@ -69,11 +90,13 @@ func _on_chapter_launch(planet_id: String, mode: GameState.LaunchMode) -> void:
 func _launch_current_state() -> void:
 	title_screen.visible = false
 	hud.hide_defeat()
+	hud.hide_freeplay_summary()
 	hud.hide_act_one_complete()
 	hud.hide_act_two_unlocked()
 	hud.hide_act_two_complete()
 	hud.hide_act_three_complete()
-	hud.set_act_one_mode(GameState.is_act_one(GameState.current_planet_id))
+	hud.set_hud_mode(GameState.is_act_one(GameState.current_planet_id), false)
+	hud.set_high_score(GameState.get_high_score(GameState.current_planet_id))
 	hud.set_gameplay_pausable(false)
 	hud.set_hud_visible(false)
 	stage.launch_planet(GameState.current_planet_id, GameState.launch_mode)
@@ -97,6 +120,11 @@ func _on_cutscene_finished(kind: String) -> void:
 func _on_stage_failed(_planet_id: String, at_boss_checkpoint: bool) -> void:
 	hud.set_gameplay_pausable(false)
 	hud.show_defeat(at_boss_checkpoint)
+
+
+func _on_freeplay_failed(final_score: int, hi_score: int, is_new_record: bool, distance_m: int, biomes_visited: int) -> void:
+	hud.set_gameplay_pausable(false)
+	hud.show_freeplay_summary(final_score, hi_score, is_new_record, distance_m, biomes_visited)
 
 
 func _on_visor_hud_boot_triggered() -> void:
@@ -132,6 +160,7 @@ func _on_debug_jump_to_act(act_num: int) -> void:
 	get_tree().paused = false
 	title_screen.visible = false
 	hud.hide_defeat()
+	hud.hide_freeplay_summary()
 	hud.hide_act_one_complete()
 	hud.hide_act_two_unlocked()
 	hud.hide_act_two_complete()
@@ -184,6 +213,7 @@ func _return_to_title() -> void:
 	hud.hide_cinema_overlay()
 	hud.hide_act_title_card()
 	hud.hide_defeat()
+	hud.hide_freeplay_summary()
 	hud.hide_act_one_complete()
 	hud.hide_act_two_unlocked()
 	hud.hide_act_two_complete()
@@ -199,6 +229,7 @@ func _open_chapters_from_hud() -> void:
 	hud.hide_cinema_overlay()
 	hud.hide_act_title_card()
 	hud.hide_defeat()
+	hud.hide_freeplay_summary()
 	hud.hide_act_one_complete()
 	hud.hide_act_two_unlocked()
 	hud.hide_act_two_complete()

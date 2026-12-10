@@ -42,6 +42,8 @@ var _skippable: bool = false
 var _skip_hold: float = 0.0
 var _is_holding_skip: bool = false
 var _shake_intensity: float = 0.0
+var _shake_trauma: float = 0.0
+var _shake_time: float = 0.0
 var _intro_anchor_x: float = 0.0
 var _facility_pos: Vector3 = Vector3.ZERO
 var _iasa_tower: Node3D
@@ -136,7 +138,11 @@ func _apply_camera_pose(target_pos: Vector3, target_look: Vector3, target_fov: f
 
 
 func trigger_shake(amount: float) -> void:
-	_shake_intensity = maxf(_shake_intensity, amount)
+	_shake_trauma = clampf(maxf(_shake_trauma, amount * 2.2), 0.0, 1.0)
+
+
+func add_trauma(amount: float) -> void:
+	_shake_trauma = clampf(_shake_trauma + amount, 0.0, 1.0)
 
 
 func set_skip_held(held: bool) -> void:
@@ -508,7 +514,9 @@ func _process(delta: float) -> void:
 		return
 
 	_elapsed += delta
-	_shake_intensity = maxf(_shake_intensity - delta * 2.4, 0.0)
+	_shake_time += delta * 36.0
+	_shake_trauma = maxf(_shake_trauma - delta * 1.45, 0.0)
+	_shake_intensity = _shake_trauma * _shake_trauma * 0.42
 
 	if _skippable and _is_holding_skip:
 		_skip_hold += delta
@@ -769,13 +777,15 @@ func _process_boss_defeat() -> void:
 
 func _apply_look_with_shake(target: Vector3) -> void:
 	var jitter := Vector3.ZERO
+	var up_vec := Vector3.UP
 	if _shake_intensity > 0.001:
 		jitter = Vector3(
-			_rng.randf_range(-1.0, 1.0),
-			_rng.randf_range(-1.0, 1.0),
-			0.0
+			sin(_shake_time * 1.13) * 0.8 + _rng.randf_range(-0.35, 0.35),
+			cos(_shake_time * 1.47) * 0.8 + _rng.randf_range(-0.35, 0.35),
+			sin(_shake_time * 1.91) * 0.7
 		) * _shake_intensity
-	camera.look_at(target + jitter, Vector3.UP)
+		up_vec = Vector3(sin(_shake_time * 0.87) * _shake_intensity * 0.14, 1.0, 0.0).normalized()
+	camera.look_at(target + jitter, up_vec)
 
 
 func _process_iasa_window_slam(delta: float) -> void:

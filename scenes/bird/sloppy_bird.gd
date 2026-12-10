@@ -10,6 +10,7 @@ signal powerup_changed(active_timers: Dictionary)
 signal powerup_collected(kind: String)
 signal gyro_wind_deflected
 signal thermal_saturation_pulse(is_cryo: bool)
+signal critical_crosswind_alert(active: bool, strength: float)
 signal telemetry_updated(telemetry: Dictionary)
 signal bird_defeated
 signal rcs_or_flap_triggered(is_rcs: bool)
@@ -47,6 +48,9 @@ var _was_thermally_saturated: bool = false
 var _gyro_deflect_pulse: float = 0.0
 var _gyro_deflect_cooldown: float = 0.0
 var _powerup_emit_accum: float = 0.0
+var _external_gust: Vector2 = Vector2.ZERO
+var _gust_strength: float = 0.0
+var _was_in_critical_gust: bool = false
 
 # Visual animation state
 var _flap_anim: float = 0.0
@@ -100,6 +104,7 @@ var _rcs_up_particles: GPUParticles3D
 var _rcs_brake_particles: GPUParticles3D
 var _ember_particles: GPUParticles3D
 var _booster_particles: GPUParticles3D
+var _vortex_rip_particles: GPUParticles3D
 
 
 func _ready() -> void:
@@ -119,6 +124,11 @@ func configure_for_planet(planet_data: Dictionary, _suit_tier: int = 0) -> void:
 	shield_timer = 0.0
 	gyro_timer = 0.0
 	ion_boost_timer = 0.0
+	_external_gust = Vector2.ZERO
+	_gust_strength = 0.0
+	_was_in_critical_gust = false
+	if _vortex_rip_particles:
+		_vortex_rip_particles.emitting = false
 	_reentry_heat_override = 0.0
 	max_hull = GameState.max_hull
 	current_hull = max_hull
@@ -200,6 +210,11 @@ func set_trail_enabled(enabled: bool) -> void:
 	if enabled and not _trail_enabled and _trail_fade <= 0.01:
 		_reset_ribbon()
 	_trail_enabled = enabled
+
+
+func set_external_gust(gust_vec: Vector2, strength: float) -> void:
+	_external_gust = gust_vec
+	_gust_strength = clampf(strength, 0.0, 1.8)
 
 
 func set_armor_scorch_wear(amount: float) -> void:
@@ -304,7 +319,10 @@ func trigger_flap_or_rcs_up() -> void:
 		var density_factor := clampf(0.88 + 0.14 * (rho / rho0), 0.82, 1.10)
 		velocity.y = impulse * density_factor
 		var target_vx := float(planet.get("cruise_speed", 7.8)) * (1.28 if ion_boost_timer > 0.0 else 1.0) * GameState.get_effective_pace_multiplier()
-		velocity.x = lerpf(velocity.x, target_vx, 0.35)
+		if _gust_strength > 0.15 and gyro_timer <= 0.0:
+			velocity.x = minf(velocity.x + 1.15, target_vx * 1.05)
+		else:
+			velocity.x = lerpf(velocity.x, target_vx, 0.35)
 		_flap_anim = 1.0
 		_wake_downwash = 1.0
 		AudioDirector.play_flap(clampf(1.18 - float(planet.get("gravity_m_s2", 9.81)) * 0.015, 0.72, 1.25))
@@ -471,18 +489,39 @@ func _step_planetary_physics(delta: float) -> void:
 			var ngust := sin(_time * 2.3) * 1.35
 			raw_wind += Vector2(-1.1 + ngust * 0.75, cos(_time * 1.6) * 0.65)
 
+		var gust_active_unshielded := (_gust_strength > 0.05 and gyro_timer <= 0.0)
+		if gust_active_unshielded:
+			raw_wind += Vector2(_external_gust.x, _external_gust.y + sin(_time * 15.0) * 3.8 * _gust_strength)
+
 		if gyro_timer > 0.0:
 			# 100% nullification of crosswind gusts, turbulence jitter, & boss vortex suction
 			current_wind = Vector2.ZERO
-			if (raw_wind.length() > 0.65 or in_vortex_zone) and _gyro_deflect_cooldown <= 0.0:
+			if _vortex_rip_particles:
+				_vortex_rip_particles.emitting = false
+			if _was_in_critical_gust:
+				_was_in_critical_gust = false
+				critical_crosswind_alert.emit(false, 0.0)
+			if (raw_wind.length() > 0.65 or _gust_strength > 0.05 or in_vortex_zone) and _gyro_deflect_cooldown <= 0.0:
 				_gyro_deflect_pulse = 1.0
 				_gyro_deflect_cooldown = 1.6
 				gyro_wind_deflected.emit()
 		else:
 			current_wind = raw_wind
+			if _vortex_rip_particles:
+				_vortex_rip_particles.emitting = gust_active_unshielded
+			if gust_active_unshielded and not _was_in_critical_gust:
+				_was_in_critical_gust = true
+				critical_crosswind_alert.emit(true, _gust_strength)
+			elif not gust_active_unshielded and _was_in_critical_gust:
+				_was_in_critical_gust = false
+				critical_crosswind_alert.emit(false, 0.0)
 
 		velocity += (drag_accel + current_wind) * delta
-		velocity.x = lerpf(velocity.x, cruise + current_wind.x * 0.45, delta * 1.4)
+		if gust_active_unshielded:
+			var decel_target := maxf(cruise * (1.0 - 0.48 * clampf(_gust_strength, 0.0, 1.2)), 3.0)
+			velocity.x = lerpf(velocity.x, decel_target, delta * 4.5)
+		else:
+			velocity.x = lerpf(velocity.x, cruise + current_wind.x * 0.45, delta * 1.4)
 		if gyro_timer > 0.0:
 			velocity.y = lerpf(velocity.y, clampf(velocity.y, -4.2, 4.6), delta * 2.8)
 	else:
@@ -553,6 +592,9 @@ func _step_planetary_physics(delta: float) -> void:
 		"thermal_mode": thermal_mode,
 		"thermal_saturated": (heat_level >= 0.999 and shield_timer <= 0.0),
 		"speed": velocity.length(),
+		"speed_kmh": velocity.length() * 36.0,
+		"altitude_km": clampf((global_position.y - PlanetsData.FLIGHT_FLOOR_Y) * 1.9, 0.0, 26.0),
+		"in_gust": (_gust_strength > 0.15 and gyro_timer <= 0.0),
 		"wind": current_wind,
 		"airless": is_airless,
 	})
@@ -575,11 +617,15 @@ func _update_visual_rig(delta: float) -> void:
 			# Gimbal stabilizer damps pitch oscillation & locks roll level
 			target_pitch = clampf(target_pitch * 0.45, -0.22, 0.22)
 			bank = 0.0
+		elif _gust_strength > 0.05:
+			# Violent 3D pitch & roll tumble torque wobble during physical wind gusts
+			target_pitch = clampf(target_pitch + sin(_time * 24.0) * 0.42 * _gust_strength, -0.92, 0.85)
+			bank += cos(_time * 29.0) * 0.65 * _gust_strength
 		elif str(planet.get("id", "")) == "earth_gale":
 			bank += clampf(-current_wind.x * 0.09, -0.32, 0.32) + sin(_time * 5.2) * 0.08
-		var pitch_rate := 12.0 if velocity.y > 0.0 else 7.5
+		var pitch_rate := 16.0 if (_gust_strength > 0.05 and gyro_timer <= 0.0) else (12.0 if velocity.y > 0.0 else 7.5)
 		_rig_root.rotation.z = lerpf(_rig_root.rotation.z, target_pitch, clampf(delta * pitch_rate, 0.0, 1.0))
-		_rig_root.rotation.x = lerpf(_rig_root.rotation.x, bank, clampf(delta * 6.0, 0.0, 1.0))
+		_rig_root.rotation.x = lerpf(_rig_root.rotation.x, bank, clampf(delta * (14.0 if _gust_strength > 0.05 else 6.0), 0.0, 1.0))
 	else:
 		var cine_pitch := -_peck_tilt * 0.58 if _peck_tilt > 0.001 else 0.04 * sin(_time * 1.4)
 		_rig_root.rotation.z = lerpf(_rig_root.rotation.z, cine_pitch, clampf(delta * 14.0, 0.0, 1.0))
@@ -1178,6 +1224,14 @@ func _build_particles() -> void:
 	)
 	_booster_particles.position = Vector3(-0.55, 0.06, 0.0)
 	_rig_root.add_child(_booster_particles)
+
+	_vortex_rip_particles = _make_particle_emitter(
+		Color(0.86, 0.97, 1.0, 0.85),
+		Vector3(-1.0, 0.06, 0.0),
+		16.5, 0.36, 0.055, 22, false
+	)
+	_vortex_rip_particles.position = Vector3(0.45, 0.0, 0.0)
+	_rig_root.add_child(_vortex_rip_particles)
 
 
 func _make_particle_emitter(

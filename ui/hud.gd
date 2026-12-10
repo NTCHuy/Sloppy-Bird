@@ -16,10 +16,15 @@ const VISOR_VIGNETTE_SHADER = preload("res://shaders/visor_vignette.gdshader")
 
 
 class _VisorCanvas extends Control:
+	var show_iasa_visor: bool = false
+	var show_spacex_hud: bool = true
+	var is_freeplay: bool = false
 	var planet_name: String = "MOON"
 	var gravity: float = 1.62
 	var weight_kg: float = 1.7
 	var pressure_atm: float = 0.0
+	var speed_kmh: float = 280.0
+	var altitude_km: float = 6.2
 	var heat: float = 0.0
 	var thermal_mode: String = "none"
 	var thermal_saturated: bool = false
@@ -27,6 +32,13 @@ class _VisorCanvas extends Control:
 	var hull: int = 3
 	var max_hull: int = 3
 	var score: int = 0
+	var hi_score: int = 0
+	var mission_elapsed: float = 0.0
+	var freeplay_biome_idx: int = 0
+	var freeplay_biome_name: String = "RURAL"
+	var freeplay_distance_m: int = 0
+	var critical_crosswind_active: bool = false
+	var critical_crosswind_strength: float = 0.0
 	var stage_progress: float = 0.0
 	var in_boss: bool = false
 	var boss_name: String = ""
@@ -53,6 +65,7 @@ class _VisorCanvas extends Control:
 
 	func step_spring(delta: float) -> void:
 		anim_time += delta
+		mission_elapsed += delta
 		if callout_timer > 0.0:
 			callout_timer = maxf(callout_timer - delta, 0.0)
 		if saturation_pulse > 0.0:
@@ -62,7 +75,7 @@ class _VisorCanvas extends Control:
 			return
 		var target := bird_screen + Vector2(-64.0, 22.0)
 		target.x = clampf(target.x, 128.0, vp.x - 190.0)
-		target.y = clampf(target.y, 92.0, vp.y - 104.0)
+		target.y = clampf(target.y, 92.0, vp.y - 184.0)
 		if not spring_initialized:
 			spring_pos = target
 			spring_vel = Vector2.ZERO
@@ -84,123 +97,216 @@ class _VisorCanvas extends Control:
 		var dim_col := Color(base_col.r, base_col.g, base_col.b, 0.22)
 		var font := ThemeDB.fallback_font
 
-		# 1. Peripheral Visor Frame: curved corner brackets & subtle lens curvature arcs
-		var pad := 16.0
-		var brk := 26.0
-		var c_pts := [
-			[Vector2(pad, pad + brk), Vector2(pad, pad), Vector2(pad + brk, pad)],
-			[Vector2(vp.x - pad - brk, pad), Vector2(vp.x - pad, pad), Vector2(vp.x - pad, pad + brk)],
-			[Vector2(pad, vp.y - pad - brk), Vector2(pad, vp.y - pad), Vector2(pad + brk, vp.y - pad)],
-			[Vector2(vp.x - pad - brk, vp.y - pad), Vector2(vp.x - pad, vp.y - pad), Vector2(vp.x - pad, vp.y - pad - brk)],
-		]
-		for corner in c_pts:
-			draw_line(corner[0], corner[1], hud_col, 1.6, true)
-			draw_line(corner[1], corner[2], hud_col, 1.6, true)
+		if show_iasa_visor:
+			# 1. Peripheral Visor Frame: curved corner brackets & subtle lens curvature arcs
+			var pad := 16.0
+			var brk := 26.0
+			var c_pts := [
+				[Vector2(pad, pad + brk), Vector2(pad, pad), Vector2(pad + brk, pad)],
+				[Vector2(vp.x - pad - brk, pad), Vector2(vp.x - pad, pad), Vector2(vp.x - pad, pad + brk)],
+				[Vector2(pad, vp.y - pad - brk), Vector2(pad, vp.y - pad), Vector2(pad + brk, vp.y - pad)],
+				[Vector2(vp.x - pad - brk, vp.y - pad), Vector2(vp.x - pad, vp.y - pad), Vector2(vp.x - pad, vp.y - pad - brk)],
+			]
+			for corner in c_pts:
+				draw_line(corner[0], corner[1], hud_col, 1.6, true)
+				draw_line(corner[1], corner[2], hud_col, 1.6, true)
 
-		# Subtle top & bottom curved lens arcs
-		draw_arc(Vector2(vp.x * 0.5, vp.y * 1.48), vp.y * 1.46, -PI * 0.59, -PI * 0.41, 24, dim_col, 1.2, true)
-		draw_arc(Vector2(vp.x * 0.5, -vp.y * 0.48), vp.y * 1.46, PI * 0.41, PI * 0.59, 24, dim_col, 1.2, true)
+			# Subtle top & bottom curved lens arcs
+			draw_arc(Vector2(vp.x * 0.5, vp.y * 1.48), vp.y * 1.46, -PI * 0.59, -PI * 0.41, 24, dim_col, 1.2, true)
+			draw_arc(Vector2(vp.x * 0.5, -vp.y * 0.48), vp.y * 1.46, PI * 0.41, PI * 0.59, 24, dim_col, 1.2, true)
 
-		# Faint side altitude ticks
-		for ti in range(5):
-			var ty := lerpf(vp.y * 0.28, vp.y * 0.72, float(ti) / 4.0)
-			var tick_w := 8.0 if ti == 2 else 4.5
-			draw_line(Vector2(pad + 4.0, ty), Vector2(pad + 4.0 + tick_w, ty), dim_col, 1.0, true)
-			draw_line(Vector2(vp.x - pad - 4.0 - tick_w, ty), Vector2(vp.x - pad - 4.0, ty), dim_col, 1.0, true)
+			# Faint side altitude ticks
+			for ti in range(5):
+				var ty := lerpf(vp.y * 0.28, vp.y * 0.72, float(ti) / 4.0)
+				var tick_w := 8.0 if ti == 2 else 4.5
+				draw_line(Vector2(pad + 4.0, ty), Vector2(pad + 4.0 + tick_w, ty), dim_col, 1.0, true)
+				draw_line(Vector2(vp.x - pad - 4.0 - tick_w, ty), Vector2(vp.x - pad - 4.0, ty), dim_col, 1.0, true)
 
-		# 2. Borderless Minimalist Top-Left Holographic Header + Hairline Progress
-		var hdr_txt := "%s  ·  %d" % [planet_name, score]
-		_draw_text_shadow(font, Vector2(28.0, 36.0), hdr_txt, 15, Color(base_col.r, base_col.g, base_col.b, 0.88))
-		var bar_p := Vector2(28.0, 44.0)
-		var bar_w := 164.0
-		var prog_val := boss_progress if in_boss else stage_progress
-		draw_line(bar_p, bar_p + Vector2(bar_w, 0.0), dim_col, 2.5, true)
-		draw_line(bar_p, bar_p + Vector2(bar_w * clampf(prog_val, 0.0, 1.0), 0.0), hud_col, 2.5, true)
+			# 3. Focal-Zone Curved Telemetry Arcs (behind/below bird)
+			var arc_c := spring_pos
+			var thm_start := deg_to_rad(132.0)
+			var thm_end := deg_to_rad(228.0)
+			draw_arc(arc_c, 48.0, thm_start, thm_end, 16, dim_col, 3.0, true)
+			var heat_clamped := clampf(heat, 0.0, 1.0)
+			if heat_clamped > 0.01:
+				var thm_fill := lerpf(thm_start, thm_end, heat_clamped)
+				var sat_blink := (0.65 + 0.35 * sin(anim_time * 16.0)) if thermal_saturated else 1.0
+				var thm_col := Color(0.298, 0.910, 1.0, 0.82)
+				if thermal_mode == "cryo":
+					thm_col = Color(0.298, 0.910, 1.0, 0.84).lerp(Color(0.72, 0.96, 1.0, 0.95), clampf((heat_clamped - 0.45) / 0.55, 0.0, 1.0))
+				else:
+					thm_col = Color(1.0, 0.722, 0.302, 0.86) if heat_clamped < 0.75 else Color(1.0, 0.26, 0.20, 0.94)
+				thm_col.a = clampf(thm_col.a * sat_blink + saturation_pulse * 0.2, 0.0, 1.0)
+				draw_arc(arc_c, 48.0, thm_start, thm_fill, 14, thm_col, 3.4, true)
+			var arc_lbl := "HEAT" if thermal_mode == "heat" else ("CRYO" if thermal_mode == "cryo" else "THM")
+			_draw_text_shadow(font, arc_c + Vector2(-60.0, -34.0), arc_lbl, 9, hud_col)
+
+			# Hull Integrity Arc Segments
+			var hull_r := 36.0
+			var seg_span := deg_to_rad(84.0) / maxf(float(max_hull), 1.0)
+			var gap_rad := deg_to_rad(5.0)
+			for hi in range(max_hull):
+				var a0 := deg_to_rad(138.0) + float(hi) * seg_span + gap_rad * 0.5
+				var a1 := deg_to_rad(138.0) + float(hi + 1) * seg_span - gap_rad * 0.5
+				var seg_col := Color(1.0, 0.88, 0.48, 0.82) if hi < hull else dim_col
+				draw_arc(arc_c, hull_r, a0, a1, 8, seg_col, 3.2, true)
+
+			# Crisp floating monospace telemetry readout
+			var p_txt := "0 atm" if pressure_atm < 0.0005 else ("%.3f atm" % pressure_atm if pressure_atm < 0.1 else "%.1f atm" % pressure_atm)
+			var tel_txt := "g: %.2f m/s² | WT: %.1f kg | %s" % [gravity, weight_kg, p_txt]
+			var leader_a := arc_c + Vector2(-34.0, 38.0)
+			var leader_b := arc_c + Vector2(-18.0, 50.0)
+			draw_line(leader_a, leader_b, dim_col, 1.0, true)
+			_draw_text_shadow(font, leader_b + Vector2(4.0, 4.0), tel_txt, 11, Color(base_col.r, base_col.g, base_col.b, 0.78))
+
+			# Docked active power-up stack directly underneath the focal telemetry readout
+			var badge_pos := leader_b + Vector2(4.0, 10.0)
+			for pu in powerup_tags:
+				var pcol: Color = pu["color"]
+				var ratio := clampf(float(pu.get("ratio", 1.0)), 0.0, 1.0)
+				var b_rect := Rect2(badge_pos, Vector2(154.0, 17.0))
+				draw_rect(b_rect, Color(0.03, 0.08, 0.14, 0.34), true)
+				draw_rect(b_rect, Color(pcol.r, pcol.g, pcol.b, 0.56), false, 1.0)
+				_draw_text_shadow(font, badge_pos + Vector2(6.0, 12.0), str(pu.get("label", "")), 10, Color(pcol.r, pcol.g, pcol.b, 0.88))
+				var fill_y := badge_pos.y + 14.5
+				draw_line(Vector2(badge_pos.x + 2.0, fill_y), Vector2(badge_pos.x + 2.0 + 150.0 * ratio, fill_y), Color(pcol.r, pcol.g, pcol.b, 0.84), 2.0, true)
+				badge_pos.y += 21.0
+
+			# Brief 1.6s holographic callout just above the visor arc
+			if callout_timer > 0.0 and not callout_text.is_empty():
+				var age := callout_duration - callout_timer
+				var env := clampf(age / 0.15, 0.0, 1.0) * clampf(callout_timer / 0.35, 0.0, 1.0)
+				var c_col := Color(callout_color.r, callout_color.g, callout_color.b, 0.92 * env)
+				_draw_text_shadow(font, arc_c + Vector2(-50.0, -56.0), callout_text, 11, c_col)
+
+			# 4. Target-Lock Brackets & 0.8s Boss Projectile Telegraph Lines
+			for ob in near_obstacles:
+				var top_pt: Vector2 = ob["top"]
+				var bot_pt: Vector2 = ob["bot"]
+				var ob_col := Color(base_col.r, base_col.g, base_col.b, 0.30)
+				draw_line(top_pt + Vector2(-8.0, 0.0), top_pt + Vector2(8.0, 0.0), ob_col, 1.2, true)
+				draw_line(bot_pt + Vector2(-8.0, 0.0), bot_pt + Vector2(8.0, 0.0), ob_col, 1.2, true)
+
+			if in_boss and boss_screen.x > -100.0:
+				_draw_target_brackets(boss_screen, boss_radius_px, Color(1.0, 0.62, 0.18, 0.62), 14.0)
+				_draw_text_shadow(font, boss_screen + Vector2(-boss_radius_px, -boss_radius_px - 8.0), boss_tag, 11, Color(1.0, 0.76, 0.34, 0.78))
+
+			for h_pt in hazards:
+				if h_pt is Vector2:
+					_draw_target_brackets(h_pt, 18.0, Color(1.0, 0.56, 0.20, 0.76), 6.0)
+
+			for tg in telegraphs:
+				var from_pt: Vector2 = tg["from"]
+				var to_pt: Vector2 = tg["to"]
+				var prog: float = float(tg["progress"])
+				var pulse := 0.55 + 0.45 * sin(anim_time * 24.0)
+				var warn_col := Color(1.0, 0.48, 0.18, clampf(0.45 + prog * 0.45, 0.0, 0.90) * pulse)
+				draw_dashed_line(from_pt, to_pt, warn_col, 1.6, 8.0, true)
+				var lock_r := lerpf(28.0, 12.0, prog)
+				_draw_target_brackets(from_pt, lock_r, warn_col, 6.0)
+
+		# 5. SpaceX-Adapted Lower Mission Telemetry Console (All Playable Modes)
+		if show_spacex_hud:
+			_draw_spacex_telemetry_hud(vp, font, base_col, hud_col, dim_col)
+
+		# 6. Critical Crosswind Visor Alert Banner
+		if critical_crosswind_active:
+			var pulse := 0.60 + 0.40 * sin(anim_time * 18.0)
+			var alert_col := Color(1.0, 0.28, 0.20, 0.94 * pulse)
+			var box_w := 252.0
+			var box_r := Rect2(Vector2(vp.x * 0.5 - box_w * 0.5, 22.0), Vector2(box_w, 28.0))
+			draw_rect(box_r, Color(0.18, 0.03, 0.04, 0.74 * pulse), true)
+			draw_rect(box_r, alert_col, false, 1.6)
+			_draw_text_shadow(font, Vector2(box_r.position.x + 26.0, box_r.position.y + 19.0), "CRITICAL CROSSWIND", 14, alert_col)
+
+	func _draw_spacex_telemetry_hud(vp: Vector2, font: Font, base_col: Color, hud_col: Color, dim_col: Color) -> void:
+		var bar_h := 112.0
+		var bar_y := vp.y - bar_h
+		draw_rect(Rect2(Vector2(0.0, bar_y), Vector2(vp.x, bar_h)), Color(0.03, 0.05, 0.09, 0.66), true)
+		draw_line(Vector2(18.0, bar_y), Vector2(vp.x - 18.0, bar_y), Color(base_col.r, base_col.g, base_col.b, 0.35), 1.4, true)
+
+		# Top-Left Compact World + HI-SCORE Badge
+		var hi_txt := "HI-SCORE: %04d" % hi_score
+		var hdr_txt := "%s  ·  %s" % [("EARTH FREEPLAY" if is_freeplay else planet_name), hi_txt]
+		_draw_text_shadow(font, Vector2(26.0, 32.0), hdr_txt, 14, Color(0.92, 0.96, 1.0, 0.90))
 		if in_boss and not boss_name.is_empty():
-			_draw_text_shadow(font, Vector2(28.0, 60.0), "%s · P%d" % [boss_name.to_upper(), boss_phase], 11, Color(1.0, 0.74, 0.30, 0.85))
+			_draw_text_shadow(font, Vector2(26.0, 52.0), "%s · P%d" % [boss_name.to_upper(), boss_phase], 11, Color(1.0, 0.76, 0.32, 0.90))
+		elif is_freeplay:
+			_draw_text_shadow(font, Vector2(26.0, 52.0), "%s · %d M" % [freeplay_biome_name.to_upper(), freeplay_distance_m], 11, Color(0.55, 0.92, 1.0, 0.88))
 
-		# 3. Focal-Zone Curved Telemetry Arcs (behind/below bird)
-		var arc_c := spring_pos
-		var thm_start := deg_to_rad(132.0)
-		var thm_end := deg_to_rad(228.0)
-		draw_arc(arc_c, 48.0, thm_start, thm_end, 16, dim_col, 3.0, true)
-		var heat_clamped := clampf(heat, 0.0, 1.0)
-		if heat_clamped > 0.01:
-			var thm_fill := lerpf(thm_start, thm_end, heat_clamped)
-			var sat_blink := (0.65 + 0.35 * sin(anim_time * 16.0)) if thermal_saturated else 1.0
-			var thm_col := Color(0.298, 0.910, 1.0, 0.82)
-			if thermal_mode == "cryo":
-				thm_col = Color(0.298, 0.910, 1.0, 0.84).lerp(Color(0.72, 0.96, 1.0, 0.95), clampf((heat_clamped - 0.45) / 0.55, 0.0, 1.0))
-			else:
-				thm_col = Color(1.0, 0.722, 0.302, 0.86) if heat_clamped < 0.75 else Color(1.0, 0.26, 0.20, 0.94)
-			thm_col.a = clampf(thm_col.a * sat_blink + saturation_pulse * 0.2, 0.0, 1.0)
-			draw_arc(arc_c, 48.0, thm_start, thm_fill, 14, thm_col, 3.4, true)
-		var arc_lbl := "HEAT" if thermal_mode == "heat" else ("CRYO" if thermal_mode == "cryo" else "THM")
-		_draw_text_shadow(font, arc_c + Vector2(-60.0, -34.0), arc_lbl, 9, hud_col)
+		# Left Circular Gauges: SPEED (km/h) and ALTITUDE (km)
+		var dial_y := vp.y - 54.0
+		var spd_c := Vector2(68.0, dial_y)
+		var alt_c := Vector2(162.0, dial_y)
+		_draw_dial_gauge(font, spd_c, 36.0, clampf(speed_kmh / 520.0, 0.0, 1.0), "%d" % int(round(speed_kmh)), "KM/H", "SPEED", Color(0.32, 0.92, 1.0), dim_col)
+		_draw_dial_gauge(font, alt_c, 36.0, clampf(altitude_km / 24.0, 0.0, 1.0), "%.1f" % altitude_km, "KM", "ALTITUDE", Color(0.45, 0.96, 0.78), dim_col)
 
-		# Hull Integrity Arc Segments
-		var hull_r := 36.0
-		var seg_span := deg_to_rad(84.0) / maxf(float(max_hull), 1.0)
-		var gap_rad := deg_to_rad(5.0)
-		for hi in range(max_hull):
-			var a0 := deg_to_rad(138.0) + float(hi) * seg_span + gap_rad * 0.5
-			var a1 := deg_to_rad(138.0) + float(hi + 1) * seg_span - gap_rad * 0.5
-			var seg_col := Color(1.0, 0.88, 0.48, 0.82) if hi < hull else dim_col
-			draw_arc(arc_c, hull_r, a0, a1, 8, seg_col, 3.2, true)
+		# Lower-Center Massive Score, Mission Clock & Curved Trajectory Timeline Arc
+		var center_x := vp.x * 0.5
+		var score_str := "SCORE: %04d" % score
+		var score_w := font.get_string_size(score_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x
+		_draw_text_shadow(font, Vector2(center_x - score_w * 0.5, bar_y + 34.0), score_str, 30, Color(0.98, 0.99, 1.0, 0.98))
 
-		# Crisp floating monospace telemetry readout
+		var mins := int(mission_elapsed) / 60
+		var secs := int(mission_elapsed) % 60
+		var sub_str := "T+%02d:%02d  ·  HI %04d" % [mins, secs, hi_score]
+		var sub_w := font.get_string_size(sub_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+		_draw_text_shadow(font, Vector2(center_x - sub_w * 0.5, bar_y + 52.0), sub_str, 12, Color(0.68, 0.88, 1.0, 0.86))
+
+		# Curved Trajectory Timeline Arc along bottom center
+		var arc_span := clampf(vp.x - 450.0, 220.0, 440.0)
+		var arc_r := 320.0
+		var arc_center := Vector2(center_x, vp.y + arc_r - 34.0)
+		var half_ang := clampf((arc_span * 0.5) / arc_r, 0.25, 0.65)
+		var a_start := -PI * 0.5 - half_ang
+		var a_end := -PI * 0.5 + half_ang
+		draw_arc(arc_center, arc_r, a_start, a_end, 28, dim_col, 2.4, true)
+		var prog := (float(freeplay_biome_idx) / 5.0) if is_freeplay else clampf(stage_progress, 0.0, 1.0)
+		if prog > 0.01:
+			draw_arc(arc_center, arc_r, a_start, lerpf(a_start, a_end, prog), 24, hud_col, 3.0, true)
+		var nodes := ["RURAL", "COAST", "SUBURB", "METRO", "FOREST", "DESERT"] if is_freeplay else ["LIFTOFF", "MAX-Q", "ORBIT", "BOSS", "STATIONED"]
+		for ni in range(nodes.size()):
+			var nt := float(ni) / float(nodes.size() - 1)
+			var na := lerpf(a_start, a_end, nt)
+			var np := arc_center + Vector2(cos(na), sin(na)) * arc_r
+			var active_node := (ni == freeplay_biome_idx) if is_freeplay else (prog >= nt - 0.05)
+			draw_circle(np, 3.5 if active_node else 2.5, Color(0.45, 0.96, 1.0, 0.95) if active_node else Color(0.55, 0.68, 0.82, 0.50))
+			var lbl: String = nodes[ni]
+			var lw := font.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
+			_draw_text_shadow(font, np + Vector2(-lw * 0.5, 13.0), lbl, 9, Color(0.95, 0.98, 1.0, 0.92 if active_node else 0.52))
+
+		# Right FLIGHT STATE / TELEMETRY Box
+		var box_w := 214.0
+		var box_x := vp.x - box_w - 20.0
+		var box_r := Rect2(Vector2(box_x, bar_y + 10.0), Vector2(box_w, bar_h - 20.0))
+		draw_rect(box_r, Color(0.04, 0.08, 0.14, 0.72), true)
+		draw_rect(box_r, Color(base_col.r, base_col.g, base_col.b, 0.42), false, 1.2)
+		_draw_text_shadow(font, Vector2(box_x + 10.0, box_r.position.y + 17.0), "FLIGHT STATE · %s" % ("EARTH" if is_freeplay else planet_name), 10, Color(0.52, 0.92, 1.0, 0.92))
+		_draw_text_shadow(font, Vector2(box_x + 10.0, box_r.position.y + 34.0), "G: %.2f m/s²  |  WT: %.1f kg" % [gravity, weight_kg], 10, Color(0.92, 0.96, 1.0, 0.88))
 		var p_txt := "0 atm" if pressure_atm < 0.0005 else ("%.3f atm" % pressure_atm if pressure_atm < 0.1 else "%.1f atm" % pressure_atm)
-		var tel_txt := "g: %.2f m/s² | WT: %.1f kg | %s" % [gravity, weight_kg, p_txt]
-		var leader_a := arc_c + Vector2(-34.0, 38.0)
-		var leader_b := arc_c + Vector2(-18.0, 50.0)
-		draw_line(leader_a, leader_b, dim_col, 1.0, true)
-		_draw_text_shadow(font, leader_b + Vector2(4.0, 4.0), tel_txt, 11, Color(base_col.r, base_col.g, base_col.b, 0.78))
+		_draw_text_shadow(font, Vector2(box_x + 10.0, box_r.position.y + 50.0), "PRESS: %s  |  HULL: %d/%d" % [p_txt, hull, max_hull], 10, Color(0.92, 0.96, 1.0, 0.88))
+		var status_txt := "NOMINAL"
+		var status_col := Color(0.45, 0.96, 0.76, 0.92)
+		if not powerup_tags.is_empty():
+			status_txt = str(powerup_tags[0].get("label", "ACTIVE"))
+			status_col = powerup_tags[0].get("color", status_col)
+		elif critical_crosswind_active:
+			status_txt = "CROSSWIND BUFFET"
+			status_col = Color(1.0, 0.42, 0.28, 0.96)
+		_draw_text_shadow(font, Vector2(box_x + 10.0, box_r.position.y + 68.0), "SYS: %s" % status_txt, 10, status_col)
 
-		# Docked active power-up stack directly underneath the focal telemetry readout
-		var badge_pos := leader_b + Vector2(4.0, 10.0)
-		for pu in powerup_tags:
-			var pcol: Color = pu["color"]
-			var ratio := clampf(float(pu.get("ratio", 1.0)), 0.0, 1.0)
-			var b_rect := Rect2(badge_pos, Vector2(154.0, 17.0))
-			draw_rect(b_rect, Color(0.03, 0.08, 0.14, 0.34), true)
-			draw_rect(b_rect, Color(pcol.r, pcol.g, pcol.b, 0.56), false, 1.0)
-			_draw_text_shadow(font, badge_pos + Vector2(6.0, 12.0), str(pu.get("label", "")), 10, Color(pcol.r, pcol.g, pcol.b, 0.88))
-			var fill_y := badge_pos.y + 14.5
-			draw_line(Vector2(badge_pos.x + 2.0, fill_y), Vector2(badge_pos.x + 2.0 + 150.0 * ratio, fill_y), Color(pcol.r, pcol.g, pcol.b, 0.84), 2.0, true)
-			badge_pos.y += 21.0
-
-		# Brief 1.6s holographic callout just above the visor arc
-		if callout_timer > 0.0 and not callout_text.is_empty():
-			var age := callout_duration - callout_timer
-			var env := clampf(age / 0.15, 0.0, 1.0) * clampf(callout_timer / 0.35, 0.0, 1.0)
-			var c_col := Color(callout_color.r, callout_color.g, callout_color.b, 0.92 * env)
-			_draw_text_shadow(font, arc_c + Vector2(-50.0, -56.0), callout_text, 11, c_col)
-
-		# 4. Target-Lock Brackets & 0.8s Boss Projectile Telegraph Lines
-		for ob in near_obstacles:
-			var top_pt: Vector2 = ob["top"]
-			var bot_pt: Vector2 = ob["bot"]
-			var ob_col := Color(base_col.r, base_col.g, base_col.b, 0.30)
-			draw_line(top_pt + Vector2(-8.0, 0.0), top_pt + Vector2(8.0, 0.0), ob_col, 1.2, true)
-			draw_line(bot_pt + Vector2(-8.0, 0.0), bot_pt + Vector2(8.0, 0.0), ob_col, 1.2, true)
-
-		if in_boss and boss_screen.x > -100.0:
-			_draw_target_brackets(boss_screen, boss_radius_px, Color(1.0, 0.62, 0.18, 0.62), 14.0)
-			_draw_text_shadow(font, boss_screen + Vector2(-boss_radius_px, -boss_radius_px - 8.0), boss_tag, 11, Color(1.0, 0.76, 0.34, 0.78))
-
-		for h_pt in hazards:
-			if h_pt is Vector2:
-				_draw_target_brackets(h_pt, 18.0, Color(1.0, 0.56, 0.20, 0.76), 6.0)
-
-		for tg in telegraphs:
-			var from_pt: Vector2 = tg["from"]
-			var to_pt: Vector2 = tg["to"]
-			var prog: float = float(tg["progress"])
-			var pulse := 0.55 + 0.45 * sin(anim_time * 24.0)
-			var warn_col := Color(1.0, 0.48, 0.18, clampf(0.45 + prog * 0.45, 0.0, 0.90) * pulse)
-			draw_dashed_line(from_pt, to_pt, warn_col, 1.6, 8.0, true)
-			var lock_r := lerpf(28.0, 12.0, prog)
-			_draw_target_brackets(from_pt, lock_r, warn_col, 6.0)
+	func _draw_dial_gauge(font: Font, center: Vector2, r: float, ratio: float, val_txt: String, unit_txt: String, title_txt: String, col: Color, dim_col: Color) -> void:
+		var a0 := deg_to_rad(135.0)
+		var a1 := deg_to_rad(405.0)
+		draw_arc(center, r, a0, a1, 20, dim_col, 4.0, true)
+		if ratio > 0.01:
+			draw_arc(center, r, a0, lerpf(a0, a1, clampf(ratio, 0.0, 1.0)), 18, col, 4.5, true)
+		var vw := font.get_string_size(val_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+		_draw_text_shadow(font, center + Vector2(-vw * 0.5, 4.0), val_txt, 15, Color(0.98, 0.99, 1.0, 0.96))
+		var uw := font.get_string_size(unit_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 8).x
+		_draw_text_shadow(font, center + Vector2(-uw * 0.5, 16.0), unit_txt, 8, Color(0.68, 0.84, 0.96, 0.80))
+		var tw := font.get_string_size(title_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
+		_draw_text_shadow(font, center + Vector2(-tw * 0.5, r + 11.0), title_txt, 9, Color(col.r, col.g, col.b, 0.88))
 
 	func _draw_target_brackets(center: Vector2, half_sz: float, col: Color, arm: float) -> void:
 		var tl := center + Vector2(-half_sz, -half_sz)
@@ -247,6 +353,9 @@ var _mute_toggle: CheckButton
 var _defeat_overlay: Control
 var _defeat_title: Label
 var _defeat_boss_btn: Button
+var _freeplay_summary_overlay: Control
+var _fp_summary_record_lbl: Label
+var _fp_summary_stats_lbl: Label
 var _visor_boot_overlay: Control
 var _visor_scanline: ColorRect
 var _act_one_complete_overlay: Control
@@ -272,6 +381,7 @@ func _ready() -> void:
 	hide_cinema_overlay()
 	_pause_overlay.visible = false
 	_defeat_overlay.visible = false
+	_freeplay_summary_overlay.visible = false
 	_visor_boot_overlay.visible = false
 	_act_one_complete_overlay.visible = false
 	_act_two_unlocked_overlay.visible = false
@@ -305,13 +415,20 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func set_act_one_mode(is_act_one: bool) -> void:
+	set_hud_mode(is_act_one, false)
+
+
+func set_hud_mode(is_act_one: bool, is_freeplay: bool) -> void:
 	_act_one_hidden = is_act_one
-	if is_act_one:
-		_hud_root.visible = false
+	if _visor_canvas:
+		_visor_canvas.show_iasa_visor = not is_act_one and not is_freeplay
+		_visor_canvas.show_spacex_hud = true
+		_visor_canvas.is_freeplay = is_freeplay
+		_visor_canvas.mission_elapsed = 0.0
+		_visor_canvas.critical_crosswind_active = false
+	if is_act_one or is_freeplay:
 		if _visor_vignette:
 			_visor_vignette.visible = false
-		if _visor_canvas:
-			_visor_canvas.visible = false
 		_moon_hints.visible = false
 		_cinema_overlay.visible = false
 
@@ -328,17 +445,9 @@ func _on_settings_changed() -> void:
 
 
 func set_hud_visible(vis: bool) -> void:
-	if _act_one_hidden:
-		_hud_root.visible = false
-		if _visor_vignette:
-			_visor_vignette.visible = false
-		if _visor_canvas:
-			_visor_canvas.visible = false
-		_moon_hints.visible = false
-		return
 	_hud_root.visible = vis
 	if _visor_vignette:
-		_visor_vignette.visible = vis
+		_visor_vignette.visible = vis and _visor_canvas != null and _visor_canvas.show_iasa_visor
 	if _visor_canvas:
 		_visor_canvas.visible = vis
 		if vis:
@@ -360,24 +469,26 @@ func show_moon_hints_if_needed(is_airless: bool) -> void:
 
 
 func update_telemetry(t: Dictionary) -> void:
-	if _act_one_hidden or _visor_canvas == null:
+	if _visor_canvas == null:
 		return
 	_visor_canvas.planet_name = str(t.get("planet_name", "Earth")).to_upper()
 	_visor_canvas.gravity = float(t.get("gravity", 9.81))
 	_visor_canvas.weight_kg = float(t.get("weight_kg", 10.0))
 	_visor_canvas.pressure_atm = float(t.get("pressure_atm", 1.0))
+	_visor_canvas.speed_kmh = float(t.get("speed_kmh", 280.0))
+	_visor_canvas.altitude_km = float(t.get("altitude_km", 6.2))
 	var h := clampf(float(t.get("heat", 0.0)), 0.0, 1.0)
 	var t_mode := str(t.get("thermal_mode", "none"))
 	_visor_canvas.heat = h
 	_visor_canvas.thermal_mode = t_mode
 	_visor_canvas.thermal_saturated = bool(t.get("thermal_saturated", false))
-	if _visor_vignette_mat:
+	if _visor_vignette_mat and _visor_canvas.show_iasa_visor:
 		_visor_vignette_mat.set_shader_parameter("heat_ratio", h)
 		_visor_vignette_mat.set_shader_parameter("cryo_mode", 1.0 if t_mode == "cryo" else 0.0)
 
 
 func update_visor_overlay(data: Dictionary) -> void:
-	if _act_one_hidden or _visor_canvas == null:
+	if _visor_canvas == null:
 		return
 	_visor_canvas.bird_screen = data.get("bird_screen", _visor_canvas.bird_screen)
 	_visor_canvas.near_obstacles = data.get("near_obstacles", [])
@@ -389,20 +500,40 @@ func update_visor_overlay(data: Dictionary) -> void:
 
 
 func update_hull(current: int, max_h: int) -> void:
-	if _act_one_hidden or _visor_canvas == null:
+	if _visor_canvas == null:
 		return
 	_visor_canvas.hull = current
 	_visor_canvas.max_hull = max_h
 
 
 func update_score(val: int) -> void:
-	if _act_one_hidden or _visor_canvas == null:
+	if _visor_canvas == null:
 		return
 	_visor_canvas.score = val
+	if val > _visor_canvas.hi_score:
+		_visor_canvas.hi_score = val
+
+
+func set_high_score(val: int) -> void:
+	if _visor_canvas:
+		_visor_canvas.hi_score = val
+
+
+func set_freeplay_biome(biome_idx: int, biome_label: String, distance_m: int) -> void:
+	if _visor_canvas:
+		_visor_canvas.freeplay_biome_idx = biome_idx
+		_visor_canvas.freeplay_biome_name = biome_label
+		_visor_canvas.freeplay_distance_m = distance_m
+
+
+func set_critical_crosswind(active: bool, strength: float) -> void:
+	if _visor_canvas:
+		_visor_canvas.critical_crosswind_active = active
+		_visor_canvas.critical_crosswind_strength = strength
 
 
 func update_stage_progress(progress: float, in_boss: bool, boss_name: String, boss_phase: int, boss_progress: float) -> void:
-	if _act_one_hidden or _visor_canvas == null:
+	if _visor_canvas == null:
 		return
 	_visor_canvas.stage_progress = progress
 	_visor_canvas.in_boss = in_boss
@@ -412,7 +543,7 @@ func update_stage_progress(progress: float, in_boss: bool, boss_name: String, bo
 
 
 func update_powerups(timers: Dictionary) -> void:
-	if _act_one_hidden or _visor_canvas == null:
+	if _visor_canvas == null:
 		return
 	var tags: Array[Dictionary] = []
 	var is_cryo := (_visor_canvas.thermal_mode == "cryo")
@@ -509,6 +640,16 @@ func show_defeat(at_boss_checkpoint: bool) -> void:
 
 func hide_defeat() -> void:
 	_defeat_overlay.visible = false
+
+
+func show_freeplay_summary(final_score: int, hi_score: int, is_new_record: bool, distance_m: int, biomes_count: int) -> void:
+	_fp_summary_record_lbl.visible = is_new_record
+	_fp_summary_stats_lbl.text = "SCORE: %04d  ·  HI-SCORE: %04d\nDISTANCE: %d m  ·  BIOMES: %d" % [final_score, hi_score, distance_m, biomes_count]
+	_freeplay_summary_overlay.visible = true
+
+
+func hide_freeplay_summary() -> void:
+	_freeplay_summary_overlay.visible = false
 
 
 func show_act_one_complete() -> void:
@@ -914,6 +1055,58 @@ func _build_ui() -> void:
 		return_to_title_requested.emit()
 	)
 	dvb.add_child(back_title_btn)
+
+	# 4b. Earth Freeplay Death Summary Modal
+	_freeplay_summary_overlay = _build_modal_backdrop()
+	add_child(_freeplay_summary_overlay)
+	var fp_card := _make_pill_panel(Color(0.05, 0.09, 0.17, 0.96), Color(0.38, 0.92, 0.84, 0.60))
+	fp_card.custom_minimum_size = Vector2(440, 230)
+	(_freeplay_summary_overlay.get_meta("center") as CenterContainer).add_child(fp_card)
+	var fp_vb := VBoxContainer.new()
+	fp_vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	fp_vb.add_theme_constant_override("separation", 12)
+	fp_card.add_child(fp_vb)
+
+	var fp_title := Label.new()
+	fp_title.text = "FREEPLAY SUMMARY"
+	fp_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	fp_title.add_theme_font_size_override("font_size", 22)
+	fp_title.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
+	fp_vb.add_child(fp_title)
+
+	_fp_summary_record_lbl = Label.new()
+	_fp_summary_record_lbl.text = "NEW HIGH SCORE!"
+	_fp_summary_record_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_fp_summary_record_lbl.add_theme_font_size_override("font_size", 16)
+	_fp_summary_record_lbl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.30))
+	_fp_summary_record_lbl.visible = false
+	fp_vb.add_child(_fp_summary_record_lbl)
+
+	_fp_summary_stats_lbl = Label.new()
+	_fp_summary_stats_lbl.text = "SCORE: 0000"
+	_fp_summary_stats_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_fp_summary_stats_lbl.add_theme_font_size_override("font_size", 15)
+	_fp_summary_stats_lbl.add_theme_color_override("font_color", Color(0.76, 0.92, 1.0))
+	fp_vb.add_child(_fp_summary_stats_lbl)
+
+	var fp_btns := HBoxContainer.new()
+	fp_btns.alignment = BoxContainer.ALIGNMENT_CENTER
+	fp_btns.add_theme_constant_override("separation", 12)
+	fp_vb.add_child(fp_btns)
+
+	var fp_again := _make_action_button("Fly Again")
+	fp_again.pressed.connect(func():
+		hide_freeplay_summary()
+		retry_requested.emit(false)
+	)
+	fp_btns.add_child(fp_again)
+
+	var fp_title_btn := _make_action_button("Title")
+	fp_title_btn.pressed.connect(func():
+		hide_freeplay_summary()
+		return_to_title_requested.emit()
+	)
+	fp_btns.add_child(fp_title_btn)
 
 	# 5. Act I Chapter 1 Complete Modal (Minimalist)
 	_act_one_complete_overlay = _build_modal_backdrop()
