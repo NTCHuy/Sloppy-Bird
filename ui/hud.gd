@@ -256,6 +256,7 @@ var _act_complete_overlay: Control
 var _act_title_overlay: Control
 var _act_roman_lbl: Label
 var _act_title_lbl: Label
+var _act_badge_lbl: Label
 var _act_title_tween: Tween
 var _top_right_pause_overlay: Control
 var _fps_badge: PanelContainer
@@ -568,13 +569,16 @@ func hide_act_three_complete() -> void:
 	_act_complete_overlay.visible = false
 
 
-func play_act_title_card(roman: String, title: String) -> void:
+func play_act_title_card(roman: String, title: String, badge_text: String = "") -> void:
 	if _act_title_overlay == null:
 		return
 	if _act_title_tween and _act_title_tween.is_valid():
 		_act_title_tween.kill()
 	_act_roman_lbl.text = roman
 	_act_title_lbl.text = title
+	if _act_badge_lbl:
+		_act_badge_lbl.text = badge_text
+		_act_badge_lbl.visible = not badge_text.is_empty()
 	_act_title_overlay.visible = true
 	_act_title_overlay.modulate.a = 0.0
 	_act_title_tween = create_tween()
@@ -721,6 +725,14 @@ func _build_ui() -> void:
 	_act_title_lbl.add_theme_font_size_override("font_size", 42)
 	_act_title_lbl.add_theme_color_override("font_color", Color(0.98, 0.97, 0.92))
 	act_title_vb.add_child(_act_title_lbl)
+
+	_act_badge_lbl = Label.new()
+	_act_badge_lbl.text = "COMING SOON"
+	_act_badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_act_badge_lbl.add_theme_font_size_override("font_size", 14)
+	_act_badge_lbl.add_theme_color_override("font_color", Color(1.0, 0.84, 0.34))
+	_act_badge_lbl.visible = false
+	act_title_vb.add_child(_act_badge_lbl)
 
 	_cinema_overlay = MarginContainer.new()
 	_cinema_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -1097,12 +1109,24 @@ func _build_ui() -> void:
 		badge.add_theme_color_override("font_color", act.get("accent_color", Color.CYAN))
 		hdr.add_child(badge)
 
+	var a3_btns := HBoxContainer.new()
+	a3_btns.alignment = BoxContainer.ALIGNMENT_CENTER
+	a3_btns.add_theme_constant_override("separation", 12)
+	avb.add_child(a3_btns)
+
+	var chap_btn := _make_action_button("Chapters")
+	chap_btn.pressed.connect(func():
+		hide_act_three_complete()
+		open_chapters_requested.emit()
+	)
+	a3_btns.add_child(chap_btn)
+
 	var done_btn := _make_action_button("Title")
 	done_btn.pressed.connect(func():
 		hide_act_three_complete()
 		return_to_title_requested.emit()
 	)
-	avb.add_child(done_btn)
+	a3_btns.add_child(done_btn)
 
 	# 7. Safe-Area Top-Right Pause Button (visible during gameplay & cutscenes, even in Act I)
 	_top_right_pause_overlay = MarginContainer.new()

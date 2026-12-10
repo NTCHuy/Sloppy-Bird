@@ -9,6 +9,7 @@ signal audio_muted_changed(muted: bool)
 signal debug_unlock_changed(unlocked: bool)
 signal suit_state_changed(state: int)
 signal act_two_unlocked_changed(unlocked: bool)
+signal act_four_preview_unlocked_changed(unlocked: bool)
 
 const SAVE_PATH := "user://save.json"
 const BIRD_MASS_KG := 10.0
@@ -36,6 +37,7 @@ var completed_planets: Dictionary = {}
 var unlocked_logbook: Dictionary = {}
 var best_scores: Dictionary = {}
 var act_two_unlocked: bool = false
+var act_four_preview_unlocked: bool = false
 
 # Hidden debug toggle (F12): never saved, never active by default.
 var debug_unlock_all: bool = false
@@ -67,7 +69,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func is_planet_unlocked(planet_id: String) -> bool:
-	if planet_id in ["earth", "earth_gale", "moon", "mars", "venus", "jupiter", "saturn"]:
+	if planet_id in ["earth", "earth_gale", "moon", "mars", "venus", "jupiter", "saturn", "uranus", "neptune"]:
 		return true
 	return debug_unlock_all
 
@@ -77,6 +79,15 @@ func unlock_act_two() -> void:
 	set_suit_state(SuitState.IASA_SUITED)
 	save_game()
 	act_two_unlocked_changed.emit(true)
+	state_changed.emit()
+
+
+func unlock_act_four_preview() -> void:
+	if act_four_preview_unlocked:
+		return
+	act_four_preview_unlocked = true
+	save_game()
+	act_four_preview_unlocked_changed.emit(true)
 	state_changed.emit()
 
 
@@ -239,6 +250,7 @@ func save_game() -> void:
 		"unlocked_logbook": unlocked_logbook,
 		"best_scores": best_scores,
 		"act_two_unlocked": act_two_unlocked,
+		"act_four_preview_unlocked": act_four_preview_unlocked,
 		"ghost_arc_enabled": ghost_arc_enabled,
 		"audio_muted": audio_muted,
 	}
@@ -266,6 +278,7 @@ func load_save() -> void:
 	if parsed.get("best_scores") is Dictionary:
 		best_scores = parsed["best_scores"]
 	act_two_unlocked = bool(parsed.get("act_two_unlocked", false))
+	act_four_preview_unlocked = bool(parsed.get("act_four_preview_unlocked", false))
 	ghost_arc_enabled = bool(parsed.get("ghost_arc_enabled", true))
 	audio_muted = bool(parsed.get("audio_muted", false))
 	AudioServer.set_bus_mute(0, audio_muted)

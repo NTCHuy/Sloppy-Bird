@@ -96,6 +96,19 @@ var _saturn_vista: Node3D
 var _saturn_layers: Array[Dictionary] = []
 var _saturn_sky_rings: Node3D
 var _saturn_ice_particles: GPUParticles3D
+var _uranus_vista: Node3D
+var _uranus_layers: Array[Dictionary] = []
+var _uranus_tilted_rings: Node3D
+var _uranus_crosswind_ribbons: Array[Dictionary] = []
+var _neptune_vista: Node3D
+var _neptune_layers: Array[Dictionary] = []
+var _neptune_supersonic_ribbons: Array[MeshInstance3D] = []
+var _neptune_cirrus_clouds: Array[Node3D] = []
+var _voyager_skiff: Node3D
+var _voyager_beacon_mat: StandardMaterial3D
+var _next_gyro_x: float = 58.0
+var _boss_gyro_toggle: bool = false
+var _carried_chapter_score: int = 0
 
 # Gameplay entities & pooled caches
 const GHOST_DOT_COUNT := 12
@@ -150,13 +163,17 @@ func start_title_backdrop() -> void:
 
 
 func launch_planet(planet_id: String, mode: GameState.LaunchMode) -> void:
+	if planet_id == "uranus" and mode == GameState.LaunchMode.BOSS_ENCOUNTER:
+		launch_planet("neptune", GameState.LaunchMode.BOSS_ENCOUNTER)
+		return
 	current_planet_id = planet_id
 	current_planet = PlanetsData.get_planet(planet_id)
 	is_running_stage = false
 	in_boss_phase = false
 	_finale_spawned = false
 	GameState.checkpoint_at_boss = (mode == GameState.LaunchMode.BOSS_ENCOUNTER)
-	score = 0
+	score = _carried_chapter_score if (planet_id == "neptune" and _carried_chapter_score > 0) else 0
+	_carried_chapter_score = 0
 	score_changed.emit(score)
 	_clear_dynamic_objects()
 	boss.visible = false
@@ -170,7 +187,9 @@ func launch_planet(planet_id: String, mode: GameState.LaunchMode) -> void:
 	_next_obstacle_x = 18.0
 	_next_powerup_x = 29.0
 	_next_aerogel_x = 48.0
+	_next_gyro_x = 58.0
 	_boss_aerogel_timer = 11.0
+	_boss_gyro_toggle = false
 
 	GameState.unlock_logbook(planet_id)
 	AudioDirector.set_planet_soundscape(planet_id)
@@ -250,6 +269,12 @@ func launch_inter_act_transition(dest_planet_id: String) -> void:
 		_saturn_vista.visible = false
 	if _saturn_ice_particles:
 		_saturn_ice_particles.emitting = false
+	if _uranus_vista:
+		_uranus_vista.visible = false
+	if _neptune_vista:
+		_neptune_vista.visible = false
+	if _voyager_skiff:
+		_voyager_skiff.visible = false
 	if _distant_earth:
 		_distant_earth.visible = (dest_planet_id == "moon")
 	if _lunar_launchpad:
@@ -324,7 +349,9 @@ func apply_planet_environment(planet_id: String) -> void:
 		var gnd_col: Color = Color(0.04, 0.20, 0.28) if is_gale else (Color(0.11, 0.53, 0.74) if is_coastal else current_planet.get("planet_secondary", Color(0.08, 0.1, 0.16)))
 		sm.set_shader_parameter("ground_color", gnd_col)
 		sm.set_shader_parameter("sun_color", current_planet.get("sun_color", Color(1.0, 0.96, 0.82)))
-		sm.set_shader_parameter("starfield_strength", 1.0 if bool(current_planet.get("airless", false)) else 0.0)
+		sm.set_shader_parameter("sun_disc_radius", 0.012 if planet_id == "neptune" else (0.022 if planet_id == "uranus" else 0.055))
+		var s_strength := 1.0 if bool(current_planet.get("airless", false)) else (0.58 if planet_id == "neptune" else (0.18 if planet_id == "uranus" else 0.0))
+		sm.set_shader_parameter("starfield_strength", s_strength)
 		sm.set_shader_parameter("cloud_band_color", Color(0.24, 0.48, 0.58) if is_gale else Color(1.0, 0.90, 0.78))
 		sm.set_shader_parameter("cloud_band_strength", 0.34 if is_gale else (0.24 if is_coastal else 0.0))
 	if env:
@@ -350,7 +377,7 @@ func apply_planet_environment(planet_id: String) -> void:
 			_atmo_mat.set_shader_parameter("intensity", float(current_planet.get("atmo_intensity", 1.0)))
 		if _ring_mesh:
 			var has_rings := bool(current_planet.get("has_rings", false))
-			var is_close_surface_rings := planet_id in ["moon", "mars", "venus", "jupiter", "saturn"]
+			var is_close_surface_rings := planet_id in ["moon", "mars", "venus", "jupiter", "saturn", "uranus", "neptune"]
 			_ring_mesh.visible = has_rings and not is_close_surface_rings
 			if _ring_mesh.visible:
 				var tilt := deg_to_rad(float(current_planet.get("axial_tilt_deg", 26.7)))
@@ -371,10 +398,16 @@ func apply_planet_environment(planet_id: String) -> void:
 			_saturn_vista.visible = (planet_id == "saturn")
 		if _saturn_ice_particles:
 			_saturn_ice_particles.emitting = (planet_id == "saturn")
+		if _uranus_vista:
+			_uranus_vista.visible = (planet_id == "uranus")
+		if _neptune_vista:
+			_neptune_vista.visible = (planet_id == "neptune")
+		if _voyager_skiff:
+			_voyager_skiff.visible = false
 		if _galilean_moons:
 			_galilean_moons.visible = false
 		if _planet_mesh and _atmo_mesh:
-			var is_close_surface := planet_id in ["moon", "mars", "venus", "jupiter", "saturn"]
+			var is_close_surface := planet_id in ["moon", "mars", "venus", "jupiter", "saturn", "uranus", "neptune"]
 			var p_pos := Vector3(4.0, -71.5, -36.0) if is_close_surface else Vector3(4.0, -68.5, -24.0)
 			_planet_mesh.position = p_pos
 			_atmo_mesh.position = p_pos
@@ -387,7 +420,7 @@ func apply_planet_environment(planet_id: String) -> void:
 
 		var c_density := float(current_planet.get("cloud_density", 0.0))
 		var c_col: Color = current_planet.get("cloud_color", Color(1.0, 0.94, 0.86, 0.8))
-		var show_space_clouds := (c_density > 0.05) and not (planet_id in ["moon", "mars", "venus", "jupiter", "saturn"])
+		var show_space_clouds := (c_density > 0.05) and not (planet_id in ["moon", "mars", "venus", "jupiter", "saturn", "uranus", "neptune"])
 		for cn in _space_clouds:
 			cn.visible = show_space_clouds
 			if show_space_clouds:
@@ -395,7 +428,7 @@ func apply_planet_environment(planet_id: String) -> void:
 					if child is MeshInstance3D and child.material_override is StandardMaterial3D:
 						var cm := child.material_override as StandardMaterial3D
 						cm.albedo_color = Color(c_col.r, c_col.g, c_col.b, clampf(c_col.a * c_density, 0.0, 0.92))
-		var has_wind := not (current_planet.get("wind_shear_layers", []) as Array).is_empty() and planet_id != "jupiter"
+		var has_wind := not (current_planet.get("wind_shear_layers", []) as Array).is_empty() and not (planet_id in ["jupiter", "uranus", "neptune"])
 		for wr in _wind_ribbons:
 			wr.visible = has_wind
 
@@ -429,7 +462,14 @@ func _apply_graphics_settings() -> void:
 			if is_instance_valid(jnode):
 				jnode.visible = (i < keep_jup)
 	_apply_ribbon_density(_mars_dust_ribbons, mult)
-	var has_wind := not (current_planet.get("wind_shear_layers", []) as Array).is_empty() and current_planet_id != "jupiter"
+	_apply_ribbon_density(_neptune_supersonic_ribbons, mult)
+	if not _uranus_crosswind_ribbons.is_empty():
+		var keep_ura := maxi(2, int(round(float(_uranus_crosswind_ribbons.size()) * mult)))
+		for i in range(_uranus_crosswind_ribbons.size()):
+			var unode: MeshInstance3D = _uranus_crosswind_ribbons[i].get("node")
+			if is_instance_valid(unode):
+				unode.visible = (i < keep_ura)
+	var has_wind := not (current_planet.get("wind_shear_layers", []) as Array).is_empty() and not (current_planet_id in ["jupiter", "uranus", "neptune"])
 	if has_wind:
 		_apply_ribbon_density(_wind_ribbons, mult)
 	if bird:
@@ -505,7 +545,7 @@ func _process(delta: float) -> void:
 	if _space_world.visible:
 		_space_world.global_position.x = bird.global_position.x
 		if _planet_mesh:
-			_planet_mesh.visible = not (is_running_stage and current_planet_id in ["moon", "mars", "venus", "jupiter", "saturn"])
+			_planet_mesh.visible = not (is_running_stage and current_planet_id in ["moon", "mars", "venus", "jupiter", "saturn", "uranus", "neptune"])
 		_update_space_parallax(delta)
 
 	if not is_running_stage:
@@ -536,8 +576,15 @@ func _process(delta: float) -> void:
 		if t_mode != "none":
 			_boss_aerogel_timer -= delta
 			if _boss_aerogel_timer <= 0.0:
-				_boss_aerogel_timer = 12.5
-				_spawn_powerup(bird.global_position.x + 13.5, "aerogel_shield")
+				_boss_aerogel_timer = 10.5 if current_planet_id == "neptune" else 12.5
+				var p_kind := "aerogel_shield"
+				if current_planet_id == "neptune":
+					if bird.heat_level > 0.55 or not _boss_gyro_toggle:
+						p_kind = "aerogel_shield"
+					else:
+						p_kind = "gyro_stabilizer"
+					_boss_gyro_toggle = not _boss_gyro_toggle
+				_spawn_powerup(bird.global_position.x + 13.5, p_kind)
 			_update_powerups(delta)
 		if not GameState.is_act_one(current_planet_id):
 			_emit_visor_overlay()
@@ -562,7 +609,10 @@ func _process(delta: float) -> void:
 				_next_powerup_x += _rng.randf_range(26.0, 38.0)
 			if t_mode != "none" and _next_aerogel_x < bird.global_position.x + 26.0:
 				_spawn_powerup(_next_aerogel_x, "aerogel_shield")
-				_next_aerogel_x += 72.0
+				_next_aerogel_x += 62.0 if current_planet_id in ["uranus", "neptune"] else 72.0
+			if current_planet_id in ["uranus", "neptune"] and _next_gyro_x < bird.global_position.x + 26.0:
+				_spawn_powerup(_next_gyro_x, "gyro_stabilizer")
+				_next_gyro_x += 64.0
 
 	_update_obstacles(delta)
 	_update_powerups(delta)
@@ -573,6 +623,8 @@ func _process(delta: float) -> void:
 			_begin_boss_encounter()
 		elif str(current_planet.get("finale_type", "")) == "iasa_window_slam":
 			_start_iasa_window_slam_sequence(Vector3(bird.global_position.x + 11.5, 0.0, 0.0))
+		elif str(current_planet.get("finale_type", "")) == "ice_giant_orbital_skim":
+			_start_ice_giant_orbital_skim()
 		else:
 			_spawn_set_piece_finale(bird.global_position.x + 15.0)
 
@@ -613,6 +665,10 @@ func _on_cutscene_finished(kind: String) -> void:
 			stage_cleared.emit("earth_gale", score, false)
 		"orbital_escape":
 			GameState.mark_planet_completed(current_planet_id, score)
+			if current_planet_id == "neptune":
+				GameState.unlock_act_four_preview()
+				launch_act_three_finale()
+				return
 			var cur_act := int(current_planet.get("act", 1))
 			var next_id := PlanetsData.get_next_planet_id(current_planet_id)
 			if next_id != "" and GameState.is_planet_unlocked(next_id):
@@ -629,6 +685,20 @@ func _on_cutscene_finished(kind: String) -> void:
 					cinema.play_interplanetary_transit(next_p)
 			else:
 				stage_cleared.emit(current_planet_id, score, false)
+		"ice_giant_skim":
+			if _planet_mesh:
+				_planet_mesh.scale = Vector3.ONE
+			if _atmo_mesh:
+				_atmo_mesh.scale = Vector3.ONE
+			launch_planet("neptune", GameState.LaunchMode.CINEMA_REENTRY)
+		"act_three_finale":
+			if _voyager_skiff:
+				_voyager_skiff.visible = false
+			if _planet_mesh:
+				_planet_mesh.scale = Vector3.ONE
+			if _atmo_mesh:
+				_atmo_mesh.scale = Vector3.ONE
+			stage_cleared.emit("neptune", score, false)
 		"inter_act_transit":
 			if _planet_mesh:
 				_planet_mesh.scale = Vector3.ONE
@@ -688,6 +758,12 @@ func _spawn_obstacle_pair(x_pos: float) -> void:
 		return
 	if current_planet_id == "saturn":
 		_spawn_saturn_ice_obstacle(x_pos, gap_y, half_gap)
+		return
+	if current_planet_id == "uranus":
+		_spawn_uranus_ice_obstacle(x_pos, gap_y, half_gap)
+		return
+	if current_planet_id == "neptune":
+		_spawn_neptune_ice_obstacle(x_pos, gap_y, half_gap)
 		return
 
 	var pillar_h := 11.0
@@ -1087,6 +1163,17 @@ func _init_act2_obstacle_cache() -> void:
 	_act2_mat_cache["sat_ice_champagne"] = _make_flat_toon_mat(Color(0.92, 0.85, 0.68), 0.45)
 	_act2_mat_cache["sat_ice_rim"] = _make_unshaded_mat(Color(0.88, 0.98, 1.0))
 
+	# Shared Act III Ch. 8 Uranus & Neptune Ice Giant materials
+	_act2_mat_cache["ura_cyan"] = _make_flat_toon_mat(Color(0.38, 0.82, 0.90), 0.55)
+	_act2_mat_cache["ura_pale"] = _make_flat_toon_mat(Color(0.76, 0.96, 1.0), 0.60)
+	_act2_mat_cache["ura_deep"] = _make_flat_toon_mat(Color(0.18, 0.48, 0.62), 0.40)
+	_act2_mat_cache["ura_ring_glow"] = _make_unshaded_mat(Color(0.78, 0.98, 1.0))
+
+	_act2_mat_cache["nep_cobalt"] = _make_flat_toon_mat(Color(0.14, 0.34, 0.84), 0.55)
+	_act2_mat_cache["nep_indigo"] = _make_flat_toon_mat(Color(0.08, 0.16, 0.48), 0.42)
+	_act2_mat_cache["nep_diamond"] = _make_unshaded_mat(Color(0.76, 0.92, 1.0))
+	_act2_mat_cache["nep_cirrus"] = _make_flat_toon_mat(Color(0.62, 0.82, 1.0), 0.55)
+
 	# Shared unit-height CylinderMeshes (scaled in Y per obstacle)
 	_act2_mesh_cache["moon_spire_up"] = _make_unit_cyl(0.52, 1.24, 6)
 	_act2_mesh_cache["moon_spire_dn"] = _make_unit_cyl(1.24, 0.52, 6)
@@ -1118,6 +1205,15 @@ func _init_act2_obstacle_cache() -> void:
 	sat_box.size = Vector3(1.28, 1.28, 1.12)
 	_act2_mesh_cache["sat_shard_core"] = sat_box
 	_act2_mesh_cache["sat_shard_prism"] = _make_unit_cyl(0.62, 0.88, 5, 1.35)
+
+	# Shared Act III Ch. 8 Uranus & Neptune meshes
+	_act2_mesh_cache["ura_spire_up"] = _make_unit_cyl(0.46, 1.08, 6)
+	_act2_mesh_cache["ura_spire_dn"] = _make_unit_cyl(1.08, 0.46, 6)
+	_act2_mesh_cache["ura_band"] = _make_unit_cyl(0.92, 0.92, 8, 0.28)
+
+	_act2_mesh_cache["nep_spire_up"] = _make_unit_cyl(0.32, 1.12, 5)
+	_act2_mesh_cache["nep_spire_dn"] = _make_unit_cyl(1.12, 0.32, 5)
+	_act2_mesh_cache["nep_shard"] = _make_unit_cyl(0.68, 0.98, 6, 0.34)
 
 	# Shared Holographic Power-Up Ring assets
 	var pu_ring := TorusMesh.new()
@@ -1387,6 +1483,105 @@ func _make_saturn_ice_column(height: float, tumblers_out: Array) -> Node3D:
 			"sy": _rng.randf_range(0.6, 1.35) * (1.0 if i % 2 == 0 else -1.0),
 			"sz": _rng.randf_range(0.35, 0.85) * (-1.0 if i % 2 == 0 else 1.0),
 		})
+	return root
+
+
+func _spawn_uranus_ice_obstacle(x_pos: float, gap_y: float, half_gap: float) -> void:
+	var floor_y := -6.2
+	var bot_h := maxf((gap_y - half_gap) - floor_y, 1.8)
+	var top_bot_y := gap_y + half_gap
+	var top_h := maxf(8.5 - top_bot_y, 1.8)
+
+	var bot_root := _make_uranus_methane_spire(bot_h, false)
+	bot_root.position = Vector3(x_pos, floor_y + bot_h * 0.5, 0.0)
+	add_child(bot_root)
+
+	var top_root := _make_uranus_methane_spire(top_h, true)
+	top_root.position = Vector3(x_pos, top_bot_y + top_h * 0.5, 0.0)
+	add_child(top_root)
+
+	_obstacles.append({
+		"x": x_pos,
+		"gap_y": gap_y,
+		"half_gap": half_gap,
+		"top": top_root,
+		"bot": bot_root,
+		"guide": null,
+		"scored": false,
+	})
+
+
+func _make_uranus_methane_spire(height: float, inverted: bool) -> Node3D:
+	## Ch. 8 Uranus: Pale-cyan methane crystal spires with tilted ring collars (cached assets).
+	var root := Node3D.new()
+	var body := MeshInstance3D.new()
+	body.mesh = _act2_mesh_cache["ura_spire_dn" if inverted else "ura_spire_up"]
+	body.scale = Vector3(1.0, height, 1.0)
+	body.material_override = _act2_mat_cache["ura_cyan"]
+	root.add_child(body)
+
+	var collar := MeshInstance3D.new()
+	collar.mesh = _act2_mesh_cache["ura_band"]
+	collar.position = Vector3(0.0, (-height * 0.12) if inverted else (height * 0.12), 0.0)
+	collar.rotation.z = 0.24
+	collar.material_override = _act2_mat_cache["ura_deep"]
+	root.add_child(collar)
+
+	var tip := MeshInstance3D.new()
+	tip.mesh = _act2_mesh_cache["ura_band"]
+	tip.scale = Vector3(0.62, 0.85, 0.62)
+	tip.position = Vector3(0.0, (-height * 0.5 + 0.12) if inverted else (height * 0.5 - 0.12), 0.0)
+	tip.material_override = _act2_mat_cache["ura_ring_glow"]
+	root.add_child(tip)
+	return root
+
+
+func _spawn_neptune_ice_obstacle(x_pos: float, gap_y: float, half_gap: float) -> void:
+	var floor_y := -6.2
+	var bot_h := maxf((gap_y - half_gap) - floor_y, 1.8)
+	var top_bot_y := gap_y + half_gap
+	var top_h := maxf(8.5 - top_bot_y, 1.8)
+
+	var bot_root := _make_neptune_diamond_pillar(bot_h, false)
+	bot_root.position = Vector3(x_pos, floor_y + bot_h * 0.5, 0.0)
+	add_child(bot_root)
+
+	var top_root := _make_neptune_diamond_pillar(top_h, true)
+	top_root.position = Vector3(x_pos, top_bot_y + top_h * 0.5, 0.0)
+	add_child(top_root)
+
+	_obstacles.append({
+		"x": x_pos,
+		"gap_y": gap_y,
+		"half_gap": half_gap,
+		"top": top_root,
+		"bot": bot_root,
+		"guide": null,
+		"scored": false,
+	})
+
+
+func _make_neptune_diamond_pillar(height: float, inverted: bool) -> Node3D:
+	## Ch. 8 Neptune: Deep cobalt-indigo storm spires studded with high-pressure diamond hail.
+	var root := Node3D.new()
+	var body := MeshInstance3D.new()
+	body.mesh = _act2_mesh_cache["nep_spire_dn" if inverted else "nep_spire_up"]
+	body.scale = Vector3(1.0, height, 1.0)
+	body.material_override = _act2_mat_cache["nep_cobalt"]
+	root.add_child(body)
+
+	var base := MeshInstance3D.new()
+	base.mesh = _act2_mesh_cache["nep_shard"]
+	base.position = Vector3(0.0, (height * 0.25) if inverted else (-height * 0.25), 0.0)
+	base.material_override = _act2_mat_cache["nep_indigo"]
+	root.add_child(base)
+
+	var tip := MeshInstance3D.new()
+	tip.mesh = _act2_mesh_cache["nep_shard"]
+	tip.scale = Vector3(0.55, 0.85, 0.55)
+	tip.position = Vector3(0.0, (-height * 0.5 + 0.14) if inverted else (height * 0.5 - 0.14), 0.0)
+	tip.material_override = _act2_mat_cache["nep_diamond"]
+	root.add_child(tip)
 	return root
 
 
@@ -2509,6 +2704,133 @@ func _build_space_planetary_environment() -> void:
 	_saturn_ice_particles.draw_pass_1 = spsph
 	_saturn_vista.add_child(_saturn_ice_particles)
 
+	# --- ACT III CH. 8A: URANUS VISTA (Pale-Cyan Methane Haze + Tilted Ring Arc + Slanted Crosswinds) ---
+	_uranus_vista = Node3D.new()
+	_uranus_vista.name = "UranusVista"
+	_uranus_vista.visible = false
+	_space_world.add_child(_uranus_vista)
+
+	var u_floor := MeshInstance3D.new()
+	var ufp := PlaneMesh.new()
+	ufp.size = Vector2(240.0, 110.0)
+	u_floor.mesh = ufp
+	u_floor.position = Vector3(0.0, -6.22, -32.0)
+	u_floor.material_override = _make_unshaded_mat(Color(0.14, 0.42, 0.52))
+	_uranus_vista.add_child(u_floor)
+
+	var ura_specs := [
+		{"z": -40.0, "y": -6.14, "amp": 4.4, "freq": 0.14, "speed": 0.10, "col": Color(0.24, 0.58, 0.68)},
+		{"z": -16.0, "y": -6.10, "amp": 2.4, "freq": 0.22, "speed": 0.24, "col": Color(0.48, 0.86, 0.90)},
+	]
+	for uspec in ura_specs:
+		var umesh := _build_wave_strip_mesh(tile_w, float(uspec["amp"]), float(uspec["freq"]))
+		var umat := _make_unshaded_mat(uspec["col"])
+		umat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var utiles: Array[Node3D] = []
+		for t_idx in range(2):
+			var holder := Node3D.new()
+			holder.position = Vector3((float(t_idx) - 0.5) * tile_w, float(uspec["y"]), float(uspec["z"]))
+			var mi := MeshInstance3D.new()
+			mi.mesh = umesh
+			mi.material_override = umat
+			holder.add_child(mi)
+			_uranus_vista.add_child(holder)
+			utiles.append(holder)
+		_uranus_layers.append({"tiles": utiles, "width": tile_w, "speed": float(uspec["speed"])})
+
+	_uranus_tilted_rings = Node3D.new()
+	_uranus_tilted_rings.position = Vector3(12.0, 2.0, -46.0)
+	_uranus_tilted_rings.rotation = Vector3(0.0, 0.0, 1.36)
+	_uranus_vista.add_child(_uranus_tilted_rings)
+	for ri in range(3):
+		var urb := MeshInstance3D.new()
+		var urbox := BoxMesh.new()
+		urbox.size = Vector3(140.0, 0.55 if ri != 1 else 0.95, 0.2)
+		urb.mesh = urbox
+		urb.position = Vector3(0.0, -1.6 + float(ri) * 1.6, 0.0)
+		urb.material_override = _make_unshaded_mat(Color(0.72, 0.96, 1.0, 0.36 if ri == 1 else 0.22))
+		_uranus_tilted_rings.add_child(urb)
+
+	var u_rib_mat := _make_unshaded_mat(Color(0.78, 0.98, 1.0, 0.34))
+	for i in range(8):
+		var is_upper := (i < 4)
+		var ur := MeshInstance3D.new()
+		var urbox := BoxMesh.new()
+		urbox.size = Vector3(_rng.randf_range(5.0, 8.0), 0.055, 0.04)
+		ur.mesh = urbox
+		ur.material_override = u_rib_mat
+		ur.rotation.z = 0.42 if is_upper else -0.42
+		ur.position = Vector3(_rng.randf_range(-20.0, 24.0), _rng.randf_range(1.5, 5.0) if is_upper else _rng.randf_range(-4.0, -0.8), _rng.randf_range(-2.5, 2.0))
+		_uranus_vista.add_child(ur)
+		_uranus_crosswind_ribbons.append({
+			"node": ur,
+			"vx": -11.5 if is_upper else 10.5,
+			"vy": -4.6 if is_upper else 4.2,
+		})
+
+	# --- ACT III CH. 8B: NEPTUNE VISTA (Deep Cobalt Twilight + White Companion Cirrus + Supersonic Jets) ---
+	_neptune_vista = Node3D.new()
+	_neptune_vista.name = "NeptuneVista"
+	_neptune_vista.visible = false
+	_space_world.add_child(_neptune_vista)
+
+	var n_floor := MeshInstance3D.new()
+	var nfp := PlaneMesh.new()
+	nfp.size = Vector2(240.0, 110.0)
+	n_floor.mesh = nfp
+	n_floor.position = Vector3(0.0, -6.22, -32.0)
+	n_floor.material_override = _make_unshaded_mat(Color(0.04, 0.10, 0.34))
+	_neptune_vista.add_child(n_floor)
+
+	var nep_specs := [
+		{"z": -40.0, "y": -6.14, "amp": 4.8, "freq": 0.15, "speed": 0.12, "col": Color(0.06, 0.16, 0.48)},
+		{"z": -16.0, "y": -6.10, "amp": 3.0, "freq": 0.24, "speed": 0.32, "col": Color(0.14, 0.34, 0.80)},
+	]
+	for nspec in nep_specs:
+		var nmesh := _build_wave_strip_mesh(tile_w, float(nspec["amp"]), float(nspec["freq"]))
+		var nmat := _make_unshaded_mat(nspec["col"])
+		nmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var ntiles: Array[Node3D] = []
+		for t_idx in range(2):
+			var holder := Node3D.new()
+			holder.position = Vector3((float(t_idx) - 0.5) * tile_w, float(nspec["y"]), float(nspec["z"]))
+			var mi := MeshInstance3D.new()
+			mi.mesh = nmesh
+			mi.material_override = nmat
+			holder.add_child(mi)
+			_neptune_vista.add_child(holder)
+			ntiles.append(holder)
+		_neptune_layers.append({"tiles": ntiles, "width": tile_w, "speed": float(nspec["speed"])})
+
+	var cirrus_mat := _make_unshaded_mat(Color(0.92, 0.97, 1.0, 0.72))
+	for i in range(6):
+		var cnode := Node3D.new()
+		cnode.position = Vector3(-30.0 + float(i) * 13.0, _rng.randf_range(3.2, 6.2), _rng.randf_range(-38.0, -24.0))
+		var cm := MeshInstance3D.new()
+		var cbox := BoxMesh.new()
+		cbox.size = Vector3(_rng.randf_range(8.5, 14.0), 0.38, 0.2)
+		cm.mesh = cbox
+		cm.material_override = cirrus_mat
+		cnode.add_child(cm)
+		_neptune_vista.add_child(cnode)
+		_neptune_cirrus_clouds.append(cnode)
+
+	var n_jet_mat := _make_unshaded_mat(Color(0.54, 0.86, 1.0, 0.42))
+	for i in range(10):
+		var nr := MeshInstance3D.new()
+		var nbox := BoxMesh.new()
+		nbox.size = Vector3(_rng.randf_range(6.8, 10.5), 0.055, 0.04)
+		nr.mesh = nbox
+		nr.material_override = n_jet_mat
+		nr.position = Vector3(_rng.randf_range(-20.0, 26.0), _rng.randf_range(-3.8, 4.8), _rng.randf_range(-3.0, 2.5))
+		_neptune_vista.add_child(nr)
+		_neptune_supersonic_ribbons.append(nr)
+
+	# --- ACT III FINALE: IASA-VOYAGER STAR-SKIFF WITH GOLDEN PLAQUE ---
+	_voyager_skiff = _build_voyager_skiff()
+	_voyager_skiff.visible = false
+	_space_world.add_child(_voyager_skiff)
+
 	for i in range(12):
 		var cluster := Node3D.new()
 		cluster.position = Vector3(-32.0 + float(i) * 6.4, _rng.randf_range(-4.8, 5.4), _rng.randf_range(-20.0, -7.5))
@@ -2719,6 +3041,140 @@ func _start_iasa_window_slam_sequence(fac_pos: Vector3) -> void:
 	cinema.play_iasa_window_slam(fac_pos)
 
 
+func _start_ice_giant_orbital_skim() -> void:
+	is_running_stage = false
+	_carried_chapter_score = score
+	_clear_dynamic_objects()
+	GameState.mark_planet_completed("uranus", score)
+	GameState.unlock_logbook("neptune")
+	var nep := PlanetsData.get_planet("neptune")
+	apply_planet_environment("neptune")
+	if _neptune_vista:
+		_neptune_vista.visible = false
+	if world_env and world_env.environment and world_env.environment.sky and world_env.environment.sky.sky_material is ShaderMaterial:
+		(world_env.environment.sky.sky_material as ShaderMaterial).set_shader_parameter("starfield_strength", 0.92)
+	if _planet_mesh and _atmo_mesh:
+		_planet_mesh.visible = true
+		_planet_mesh.scale = Vector3.ONE * 0.34
+		_planet_mesh.position = Vector3(24.0, -3.2, -40.0)
+		_atmo_mesh.visible = true
+		_atmo_mesh.scale = Vector3.ONE * 0.34
+		_atmo_mesh.position = _planet_mesh.position
+	bird.configure_for_planet(nep, GameState.get_suit_tier_for_planet("neptune"))
+	AudioDirector.set_planet_soundscape("neptune")
+	cinema.play_ice_giant_skim(nep)
+
+
+func launch_act_three_finale() -> void:
+	is_running_stage = false
+	in_boss_phase = false
+	_clear_dynamic_objects()
+	boss.visible = false
+	apply_planet_environment("neptune")
+	if _neptune_vista:
+		_neptune_vista.visible = false
+	if world_env and world_env.environment and world_env.environment.sky and world_env.environment.sky.sky_material is ShaderMaterial:
+		var sm := world_env.environment.sky.sky_material as ShaderMaterial
+		sm.set_shader_parameter("zenith_color", Color(0.01, 0.02, 0.08))
+		sm.set_shader_parameter("mid_sky_color", Color(0.02, 0.04, 0.14))
+		sm.set_shader_parameter("horizon_color", Color(0.04, 0.08, 0.22))
+		sm.set_shader_parameter("starfield_strength", 1.0)
+		sm.set_shader_parameter("sun_disc_radius", 0.010)
+	if _planet_mesh and _atmo_mesh:
+		_planet_mesh.visible = true
+		_planet_mesh.scale = Vector3.ONE * 0.24
+		_planet_mesh.position = Vector3(-18.0, -14.0, -36.0)
+		_atmo_mesh.visible = true
+		_atmo_mesh.scale = Vector3.ONE * 0.24
+		_atmo_mesh.position = _planet_mesh.position
+	if _voyager_skiff:
+		_voyager_skiff.visible = true
+		_voyager_skiff.position = Vector3(16.0, 2.2, -10.0)
+	cinema.play_act_three_finale_voyager(bird.global_position + Vector3(16.0, 1.2, -10.0))
+
+
+func _build_voyager_skiff() -> Node3D:
+	## Gleaming autonomous star-skiff (IASA-Voyager) with Golden Plaque waiting at the Solar System edge.
+	var root := Node3D.new()
+	var white_dish_mat := _make_flat_toon_mat(Color(0.95, 0.97, 1.0), 0.55)
+	var titanium_mat := _make_flat_toon_mat(Color(0.68, 0.74, 0.82), 0.50)
+	var gold_plaque_mat := _make_flat_toon_mat(Color(1.0, 0.84, 0.28), 0.65)
+	gold_plaque_mat.emission = Color(1.0, 0.80, 0.22)
+	gold_plaque_mat.emission_energy_multiplier = 0.75
+
+	# High-gain parabolic dish
+	var dish := MeshInstance3D.new()
+	var dc := CylinderMesh.new()
+	dc.top_radius = 2.4
+	dc.bottom_radius = 0.55
+	dc.height = 0.65
+	dc.radial_segments = 16
+	dish.mesh = dc
+	dish.rotation = Vector3(0.0, 0.0, 0.75)
+	dish.material_override = white_dish_mat
+	root.add_child(dish)
+
+	# Decagonal bus body
+	var bus := MeshInstance3D.new()
+	var bc := CylinderMesh.new()
+	bc.top_radius = 0.88
+	bc.bottom_radius = 0.88
+	bc.height = 0.92
+	bc.radial_segments = 10
+	bus.mesh = bc
+	bus.position = Vector3(0.45, -0.55, 0.0)
+	bus.rotation = Vector3(0.0, 0.0, 0.75)
+	bus.material_override = titanium_mat
+	root.add_child(bus)
+
+	# Gleaming Golden Plaque mounted on the bus
+	var plaque := MeshInstance3D.new()
+	var pc := CylinderMesh.new()
+	pc.top_radius = 0.42
+	pc.bottom_radius = 0.42
+	pc.height = 0.08
+	pc.radial_segments = 14
+	plaque.mesh = pc
+	plaque.position = Vector3(0.48, -0.55, 0.92)
+	plaque.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	plaque.material_override = gold_plaque_mat
+	root.add_child(plaque)
+
+	# Long magnetometer boom + RTG power boom
+	var boom := MeshInstance3D.new()
+	var b_box := BoxMesh.new()
+	b_box.size = Vector3(5.2, 0.09, 0.09)
+	boom.mesh = b_box
+	boom.position = Vector3(2.8, -1.35, 0.0)
+	boom.rotation = Vector3(0.0, 0.0, -0.25)
+	boom.material_override = titanium_mat
+	root.add_child(boom)
+
+	var rtg := MeshInstance3D.new()
+	var r_cyl := CylinderMesh.new()
+	r_cyl.top_radius = 0.22
+	r_cyl.bottom_radius = 0.26
+	r_cyl.height = 1.65
+	r_cyl.radial_segments = 8
+	rtg.mesh = r_cyl
+	rtg.position = Vector3(-0.75, -1.25, 0.45)
+	rtg.rotation = Vector3(0.0, 0.0, 1.1)
+	rtg.material_override = _make_flat_toon_mat(Color(0.24, 0.28, 0.36), 0.35)
+	root.add_child(rtg)
+
+	# Pulsing cyan navigation beacon at feed horn tip
+	var beacon := MeshInstance3D.new()
+	var bsph := SphereMesh.new()
+	bsph.radius = 0.16
+	bsph.height = 0.32
+	beacon.mesh = bsph
+	beacon.position = Vector3(-1.25, 1.15, 0.0)
+	_voyager_beacon_mat = _make_unshaded_mat(Color(0.38, 0.94, 1.0))
+	beacon.material_override = _voyager_beacon_mat
+	root.add_child(beacon)
+	return root
+
+
 func _build_olympus_mons_mesh(width: float, peak_h: float) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -2797,6 +3253,41 @@ func _update_space_parallax(delta: float) -> void:
 		if _saturn_vista == null or not _saturn_vista.visible:
 			break
 		_scroll_parallax_layer(layer, scroll, delta)
+	for layer in _uranus_layers:
+		if _uranus_vista == null or not _uranus_vista.visible:
+			break
+		_scroll_parallax_layer(layer, scroll, delta)
+	if _uranus_vista and _uranus_vista.visible:
+		for ur_entry in _uranus_crosswind_ribbons:
+			var ur: MeshInstance3D = ur_entry.get("node")
+			if is_instance_valid(ur) and ur.visible:
+				ur.position.x += float(ur_entry.get("vx", -10.0)) * delta
+				ur.position.y += float(ur_entry.get("vy", 0.0)) * delta
+				if ur.position.x < -24.0:
+					ur.position.x = 24.0
+					ur.position.y = _rng.randf_range(1.2, 5.0)
+				elif ur.position.x > 24.0:
+					ur.position.x = -24.0
+					ur.position.y = _rng.randf_range(-4.0, -0.6)
+	for layer in _neptune_layers:
+		if _neptune_vista == null or not _neptune_vista.visible:
+			break
+		_scroll_parallax_layer(layer, scroll, delta)
+	if _neptune_vista and _neptune_vista.visible:
+		for cn in _neptune_cirrus_clouds:
+			cn.position.x -= (scroll * 0.45 + 4.5) * delta
+			if cn.position.x < -42.0:
+				cn.position.x = 44.0
+		for nr in _neptune_supersonic_ribbons:
+			if nr.visible:
+				nr.position.x -= (scroll * 1.45 + 15.0) * delta
+				if nr.position.x < -26.0:
+					nr.position.x = 28.0
+	if _voyager_skiff and _voyager_skiff.visible:
+		_voyager_skiff.rotation.y = sin(_anim_time * 0.45) * 0.14
+		if _voyager_beacon_mat:
+			var pulse := 0.55 + 0.45 * sin(_anim_time * 5.0)
+			_voyager_beacon_mat.albedo_color = Color(0.38, 0.94, 1.0) * (0.7 + pulse * 0.6)
 	for cn in _space_clouds:
 		if not cn.visible:
 			continue

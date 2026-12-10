@@ -9,7 +9,7 @@ signal cutscene_caption_updated(caption: String, subtitle: String)
 signal skip_progress_changed(progress: float)
 signal cutscene_finished(kind: String)
 signal visor_hud_boot_triggered
-signal act_title_card_requested(roman: String, title: String)
+signal act_title_card_requested(roman: String, title: String, badge_text: String)
 
 enum Mode {
 	TITLE_ORBIT,
@@ -20,6 +20,8 @@ enum Mode {
 	ORBITAL_ESCAPE,
 	INTERPLANETARY_TRANSIT,
 	INTER_ACT_TRANSIT,
+	ICE_GIANT_SKIM,
+	ACT_THREE_FINALE,
 	REENTRY_BURN,
 	BOSS_INTRO,
 	BOSS_DEFEAT,
@@ -31,6 +33,7 @@ var mode: Mode = Mode.TITLE_ORBIT
 var camera: Camera3D
 var bird: SloppyBird
 var boss_focus_pos: Vector3 = Vector3.ZERO
+var _voyager_focus_pos: Vector3 = Vector3.ZERO
 
 var _elapsed: float = 0.0
 var _duration: float = 1.0
@@ -298,7 +301,64 @@ func play_inter_act_transit(act_info: Dictionary, _dest_planet: Dictionary) -> v
 	cutscene_started.emit(_kind_name, "", "", true)
 	act_title_card_requested.emit(
 		str(act_info.get("roman", "ACT II")),
-		str(act_info.get("title", "CRADLE OF GRAVITY")).to_upper()
+		str(act_info.get("title", "CRADLE OF GRAVITY")).to_upper(),
+		""
+	)
+
+
+func play_ice_giant_skim(neptune_planet: Dictionary) -> void:
+	_begin_camera_transition(0.85)
+	mode = Mode.ICE_GIANT_SKIM
+	_kind_name = "ice_giant_skim"
+	_elapsed = 0.0
+	_duration = 3.4
+	_skippable = true
+	_skip_hold = 0.0
+	if bird:
+		bird.set_cinematic_mode(true)
+		bird.apply_suit_state(GameState.SuitState.ARMORED_EVA)
+		bird.set_armor_scorch_wear(0.85)
+		bird.set_vacuum_trail_mode(true)
+		bird.global_position = Vector3(-7.0, 2.4, 0.0)
+		bird.rotation = Vector3.ZERO
+		bird.set_orbital_boost(true)
+		bird.set_reentry_burn(0.0)
+	var g := float(neptune_planet.get("gravity_m_s2", 11.15))
+	var w := GameState.get_bird_weight_kg(g)
+	AudioDirector.play_orbital_ignition()
+	cutscene_started.emit(
+		_kind_name,
+		str(neptune_planet.get("entry_caption", "")),
+		"ORBITAL SKIM · NEPTUNE · %.2f m/s² · WEIGHT %.1f kg · 1.5 atm" % [g, w],
+		true
+	)
+
+
+func play_act_three_finale_voyager(voyager_pos: Vector3) -> void:
+	_begin_camera_transition(0.95)
+	mode = Mode.ACT_THREE_FINALE
+	_kind_name = "act_three_finale"
+	_elapsed = 0.0
+	_duration = 6.8
+	_skippable = true
+	_skip_hold = 0.0
+	_cues_fired.clear()
+	_voyager_focus_pos = voyager_pos
+	if bird:
+		bird.set_cinematic_mode(true)
+		bird.apply_suit_state(GameState.SuitState.ARMORED_EVA)
+		bird.set_armor_scorch_wear(0.95)
+		bird.set_vacuum_trail_mode(true)
+		bird.global_position = Vector3(-9.0, 0.8, 0.0)
+		bird.rotation = Vector3.ZERO
+		bird.set_orbital_boost(true)
+		bird.set_reentry_burn(0.0)
+	AudioDirector.play_chime(4, 392.0)
+	cutscene_started.emit(
+		_kind_name,
+		"Beyond Neptune's twilight, an autonomous star-skiff waits at the Kuiper edge.",
+		"IASA-VOYAGER RENDEZVOUS · OUTER SOLAR SYSTEM",
+		true
 	)
 
 
@@ -475,6 +535,10 @@ func _process(delta: float) -> void:
 			_process_transit(delta)
 		Mode.INTER_ACT_TRANSIT:
 			_process_inter_act_transit(delta)
+		Mode.ICE_GIANT_SKIM:
+			_process_ice_giant_skim(delta)
+		Mode.ACT_THREE_FINALE:
+			_process_act_three_finale(delta)
 		Mode.REENTRY_BURN:
 			_process_reentry()
 		Mode.BOSS_INTRO:
@@ -593,6 +657,34 @@ func _process_inter_act_transit(delta: float) -> void:
 		bird.global_position + Vector3(14.0, -1.8, -16.0),
 		lerpf(52.0, 48.0, k)
 	)
+	if t >= 1.0:
+		_finish_current_cutscene()
+
+
+func _process_ice_giant_skim(delta: float) -> void:
+	var t := clampf(_elapsed / _duration, 0.0, 1.0)
+	bird.global_position += Vector3(4.8 * delta, sin(t * PI) * 0.45 * delta, 0.0)
+	bird.rotation = Vector3(0.0, 0.0, 0.06)
+	_apply_camera_pose(
+		bird.global_position + Vector3(-4.6, 1.4, 7.4),
+		bird.global_position + Vector3(11.0, -1.5, -12.0),
+		50.0
+	)
+	if t >= 1.0:
+		_finish_current_cutscene()
+
+
+func _process_act_three_finale(delta: float) -> void:
+	var t := clampf(_elapsed / _duration, 0.0, 1.0)
+	var k := _ease_in_out_cubic(t)
+	bird.global_position += Vector3(2.8 * delta, sin(t * PI) * 0.28 * delta, 0.0)
+	bird.rotation = Vector3(sin(t * TAU) * 0.05, 0.0, 0.04)
+	if t >= 0.20 and not _cues_fired.has("act4_tease"):
+		_cues_fired["act4_tease"] = true
+		act_title_card_requested.emit("ACT IV", "THE GOLDEN PLAQUE", "COMING SOON")
+	var cam_offset := Vector3(lerpf(-5.4, -3.8, k), lerpf(1.2, 0.8, k), lerpf(8.6, 6.8, k))
+	var look_target := bird.global_position + Vector3(14.0, 1.0, -10.0)
+	_apply_camera_pose(bird.global_position + cam_offset, look_target, lerpf(52.0, 46.0, k))
 	if t >= 1.0:
 		_finish_current_cutscene()
 

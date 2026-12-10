@@ -41,6 +41,7 @@ func _ready() -> void:
 	_build_ui()
 	GameState.debug_unlock_changed.connect(_on_debug_unlock_changed)
 	GameState.act_two_unlocked_changed.connect(_on_debug_unlock_changed)
+	GameState.act_four_preview_unlocked_changed.connect(_on_debug_unlock_changed)
 	refresh()
 
 
@@ -240,7 +241,11 @@ func _add_playable_chapter_card(pid: String, p: Dictionary) -> void:
 
 	var cleared := " ✓" if GameState.completed_planets.has(pid) else ""
 	var pname := Label.new()
-	pname.text = "Ch.%d · %s — %s%s" % [int(p["chapter"]), str(p["name"]), str(p.get("subtitle", "")), cleared]
+	if pid == "uranus":
+		var ch8_done := " ✓" if GameState.completed_planets.has("neptune") else ""
+		pname.text = "Ch.8 · The Ice Giants — Uranus & Neptune%s" % ch8_done
+	else:
+		pname.text = "Ch.%d · %s — %s%s" % [int(p["chapter"]), str(p["name"]), str(p.get("subtitle", "")), cleared]
 	pname.add_theme_font_size_override("font_size", 16)
 	pname.add_theme_color_override("font_color", Color(1.0, 0.97, 0.90))
 	ivb.add_child(pname)
@@ -250,7 +255,7 @@ func _add_playable_chapter_card(pid: String, p: Dictionary) -> void:
 		var patm := float(p.get("pressure_atm", 1.0))
 		var p_txt := "0" if patm < 0.0005 else ("%.3f" % patm if patm < 0.1 else "%.1f" % patm)
 		var stats := Label.new()
-		stats.text = "%.2f m/s² · %s atm" % [g, p_txt]
+		stats.text = "8.69 → 11.15 m/s² · Cryo" if pid == "uranus" else ("%.2f m/s² · %s atm" % [g, p_txt])
 		stats.add_theme_font_size_override("font_size", 12)
 		stats.add_theme_color_override("font_color", Color(0.76, 0.84, 0.96))
 		ivb.add_child(stats)
@@ -276,7 +281,7 @@ func _add_playable_chapter_card(pid: String, p: Dictionary) -> void:
 			)
 			hb.add_child(reentry_btn)
 		if pid != "earth_gale":
-			var boss_lbl := "Boss" if bool(p.get("has_boss", false)) else "Finale"
+			var boss_lbl := "Boss" if (bool(p.get("has_boss", false)) or pid == "uranus") else "Finale"
 			var boss_btn := _make_pill_btn(boss_lbl)
 			boss_btn.pressed.connect(func():
 				chapter_launch_requested.emit(pid, GameState.LaunchMode.BOSS_ENCOUNTER)
@@ -310,7 +315,9 @@ func _add_locked_chapter_card(title_txt: String, sub_txt: String, accent: Color)
 
 
 func _add_coming_soon_card(act: Dictionary, accent: Color) -> void:
-	var card := _make_card(Color(0.07, 0.09, 0.18, 0.84), accent)
+	var is_act4_preview := (str(act.get("id", "")) == "act_4" and GameState.act_four_preview_unlocked)
+	var border_col := Color(1.0, 0.84, 0.34, 0.82) if is_act4_preview else accent
+	var card := _make_card(Color(0.07, 0.09, 0.18, 0.84), border_col)
 	_chapters_list.add_child(card)
 	var hb := HBoxContainer.new()
 	hb.add_theme_constant_override("separation", 14)
@@ -327,13 +334,13 @@ func _add_coming_soon_card(act: Dictionary, accent: Color) -> void:
 	hb.add_child(tvb)
 
 	var lock_lbl := Label.new()
-	lock_lbl.text = "COMING SOON"
+	lock_lbl.text = "PREVIEW UNLOCKED · COMING SOON" if is_act4_preview else "COMING SOON"
 	lock_lbl.add_theme_font_size_override("font_size", 11)
-	lock_lbl.add_theme_color_override("font_color", accent)
+	lock_lbl.add_theme_color_override("font_color", border_col)
 	tvb.add_child(lock_lbl)
 
 	var teaser := Label.new()
-	teaser.text = str(act.get("teaser_log", ""))
+	teaser.text = "IASA-Voyager awaits at the Kuiper edge — Pluto & Heliopause." if is_act4_preview else str(act.get("teaser_log", ""))
 	teaser.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	teaser.add_theme_font_size_override("font_size", 13)
 	teaser.add_theme_color_override("font_color", Color(0.76, 0.82, 0.92))

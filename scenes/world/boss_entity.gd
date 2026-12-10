@@ -28,6 +28,9 @@ var _resonance_rings: Array[Dictionary] = []
 var _rng := RandomNumberGenerator.new()
 var _calming: bool = false
 var _calm_fade: float = 1.0
+var _vortex_cooldown: float = 3.2
+var _vortex_telegraph: float = 0.0
+var _vortex_pull_timer: float = 0.0
 
 # Cached shared meshes & materials per encounter (zero runtime allocations)
 var _hazard_mesh: Mesh
@@ -52,6 +55,9 @@ func configure(p_boss_id: String, p_boss_name: String) -> void:
 	_calm_fade = 1.0
 	_hazard_timer = 1.45
 	_ring_timer = 0.8
+	_vortex_cooldown = 3.2
+	_vortex_telegraph = 0.0
+	_vortex_pull_timer = 0.0
 	_clear_spawned()
 	_build_cached_assets()
 	_build_boss_visuals()
@@ -95,8 +101,24 @@ func step_boss(delta: float, bird: SloppyBird, camera: Camera3D = null) -> void:
 	if not active:
 		return
 
-	var is_rebalanced := boss_id in ["dust_devil_colossus", "sulfuric_super_cell", "great_red_spot", "cryovolcano_geyser"]
+	var is_rebalanced := boss_id in ["dust_devil_colossus", "sulfuric_super_cell", "great_red_spot", "cryovolcano_geyser", "great_dark_spot"]
 	var max_concurrent := (1 if current_phase == 1 else 2) if is_rebalanced else 4
+
+	if boss_id == "great_dark_spot":
+		if _vortex_telegraph > 0.0:
+			_vortex_telegraph -= delta
+			if _vortex_telegraph <= 0.0:
+				_vortex_pull_timer = 1.55
+		elif _vortex_pull_timer > 0.0:
+			_vortex_pull_timer -= delta
+			if bird.gyro_timer <= 0.0:
+				bird.velocity.y += clampf((global_position.y - bird.global_position.y) * 2.2, -3.2, 3.2) * delta
+				bird.velocity.x += 1.35 * delta
+		else:
+			_vortex_cooldown -= delta
+			if _vortex_cooldown <= 0.0:
+				_vortex_telegraph = TELEGRAPH_DURATION
+				_vortex_cooldown = maxf(4.8 - float(current_phase) * 0.45, 3.4)
 
 	_hazard_timer -= delta
 	if _hazard_timer <= 0.0:
@@ -146,6 +168,16 @@ func collect_visor_overlay_data(camera: Camera3D) -> Dictionary:
 				"to": camera.unproject_position(to_w),
 				"progress": 1.0 - clampf(float(tg["time_left"]) / float(tg["duration"]), 0.0, 1.0),
 			})
+	if boss_id == "great_dark_spot" and _vortex_telegraph > 0.0:
+		var vp_prog := 1.0 - clampf(_vortex_telegraph / TELEGRAPH_DURATION, 0.0, 1.0)
+		for sign_y in [-1.0, 1.0]:
+			var v_from := Vector3(global_position.x - 9.5, global_position.y + sign_y * 2.8, 0.0)
+			if not camera.is_position_behind(v_from) and not camera.is_position_behind(b_pos):
+				tgs.append({
+					"from": camera.unproject_position(v_from),
+					"to": camera.unproject_position(b_pos),
+					"progress": vp_prog,
+				})
 	out["telegraphs"] = tgs
 	var h_pts: Array[Vector2] = []
 	for h in _hazards:
@@ -202,12 +234,12 @@ func _build_cached_assets() -> void:
 			h_mat.emission_energy_multiplier = 1.35
 		_:
 			var shard := PrismMesh.new()
-			shard.size = Vector3(1.4, 0.65, 0.65)
+			shard.size = Vector3(1.25, 0.58, 0.58)
 			_hazard_mesh = shard
-			h_mat.albedo_color = Color(0.42, 0.68, 1.0)
+			h_mat.albedo_color = Color(0.84, 0.96, 1.0)
 			h_mat.emission_enabled = true
-			h_mat.emission = Color(0.58, 0.36, 1.0)
-			h_mat.emission_energy_multiplier = 1.35
+			h_mat.emission = Color(0.46, 0.72, 1.0)
+			h_mat.emission_energy_multiplier = 1.45
 	_hazard_mat = h_mat
 
 	_ring_mesh = TorusMesh.new()
@@ -228,7 +260,7 @@ func _build_cached_assets() -> void:
 	_telegraph_mesh.rings = 6
 	_telegraph_mat = StandardMaterial3D.new()
 	_telegraph_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_telegraph_mat.albedo_color = Color(0.42, 0.94, 1.0) if boss_id == "cryovolcano_geyser" else Color(1.0, 0.66, 0.24)
+	_telegraph_mat.albedo_color = Color(0.42, 0.94, 1.0) if boss_id == "cryovolcano_geyser" else (Color(0.56, 0.82, 1.0) if boss_id == "great_dark_spot" else Color(1.0, 0.66, 0.24))
 
 
 func _pick_fair_y(bird: SloppyBird) -> float:
@@ -296,9 +328,25 @@ func _queue_hazard_telegraph(bird: SloppyBird) -> void:
 			radius = 0.72
 			spin = false
 		_:
-			vx = -8.4 - float(current_phase) * 1.3
-			radius = 0.76
+			# Great Dark Spot Vortex: 3 telegraphed phases (Hail-Diamond -> Volley -> Wind-Shear Corridor)
+			if current_phase == 2 and _hazards.is_empty() and _telegraphs.is_empty():
+				var y1 := clampf(bird.global_position.y, -2.6, 2.8)
+				var y2 := y1 + (3.5 if y1 < 0.0 else -3.5)
+				_append_telegraph(start_x, y1, -4.8, 0.0, 0.68, false, true)
+				_append_telegraph(start_x, y2, -4.8, 0.0, 0.68, false, true)
+				return
+			elif current_phase >= 3 and _hazards.is_empty() and _telegraphs.is_empty():
+				var corridor_y := clampf(bird.global_position.y + _rng.randf_range(-1.4, 1.4), -1.8, 2.2)
+				_append_telegraph(start_x, corridor_y + 2.35, -5.4, 0.0, 0.66, false, true)
+				_append_telegraph(start_x, corridor_y - 2.35, -5.4, 0.0, 0.66, false, true)
+				return
+			vx = -4.5 - float(current_phase) * 0.45
+			radius = 0.68
 
+	_append_telegraph(start_x, start_y, vx, vy, radius, fixed_x, spin)
+
+
+func _append_telegraph(start_x: float, start_y: float, vx: float, vy: float, radius: float, fixed_x: bool, spin: bool) -> void:
 	var muzzle := MeshInstance3D.new()
 	muzzle.mesh = _telegraph_mesh
 	muzzle.material_override = _telegraph_mat
@@ -513,9 +561,17 @@ func _build_boss_visuals() -> void:
 				_visual_root.add_child(spire)
 				_spin_parts.append(spire)
 		_:
-			# Great Dark Spot Vortex (Neptune)
-			primary = Color(0.14, 0.24, 0.76)
-			accent = Color(0.58, 0.40, 1.0)
+			# Great Dark Spot Vortex (Neptune) with bright white companion cirrus clouds
+			primary = Color(0.08, 0.14, 0.48)
+			accent = Color(0.42, 0.34, 0.94)
+			var eye := MeshInstance3D.new()
+			var esph := SphereMesh.new()
+			esph.radius = 1.05
+			esph.height = 1.65
+			eye.mesh = esph
+			eye.material_override = _storm_mat(Color(0.04, 0.06, 0.24), 0.95)
+			_visual_root.add_child(eye)
+			_spin_parts.append(eye)
 			for i in range(4):
 				var vring := MeshInstance3D.new()
 				var torus := TorusMesh.new()
@@ -526,6 +582,19 @@ func _build_boss_visuals() -> void:
 				vring.material_override = _storm_mat(primary.lerp(accent, float(i) / 4.0), 0.84)
 				_visual_root.add_child(vring)
 				_spin_parts.append(vring)
+			var cirrus_mat := StandardMaterial3D.new()
+			cirrus_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			cirrus_mat.albedo_color = Color(0.95, 0.98, 1.0)
+			for ci in range(4):
+				var cband := MeshInstance3D.new()
+				var cbox := BoxMesh.new()
+				cbox.size = Vector3(2.8, 0.34, 0.42)
+				cband.mesh = cbox
+				var ang := float(ci) * (TAU / 4.0)
+				cband.position = Vector3(cos(ang) * 2.1, sin(ang) * 2.5, 0.85)
+				cband.material_override = cirrus_mat
+				_visual_root.add_child(cband)
+				_spin_parts.append(cband)
 
 
 func _storm_mat(col: Color, _alpha: float) -> StandardMaterial3D:

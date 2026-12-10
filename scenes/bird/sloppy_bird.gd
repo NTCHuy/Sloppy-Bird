@@ -466,6 +466,10 @@ func _step_planetary_physics(delta: float) -> void:
 			# Thin-CO2 canyon dust-gust eddies
 			var mgust := sin(_time * 1.5) * 0.75
 			raw_wind += Vector2(-0.55 + mgust * 0.5, cos(_time * 1.2) * 0.45)
+		elif pid_phys == "neptune":
+			# Scaled 2,100 km/h supersonic methane jet-stream surges (nullified by GYRO)
+			var ngust := sin(_time * 2.3) * 1.35
+			raw_wind += Vector2(-1.1 + ngust * 0.75, cos(_time * 1.6) * 0.65)
 
 		if gyro_timer > 0.0:
 			# 100% nullification of crosswind gusts, turbulence jitter, & boss vortex suction

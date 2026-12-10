@@ -33,7 +33,7 @@ const ACTS: Array[Dictionary] = [
 		"status": "playable",
 		"badge": "ACT III",
 		"accent_color": Color(0.42, 0.80, 0.98),
-		"chapters": ["jupiter", "saturn", "uranus", "neptune"],
+		"chapters": ["jupiter", "saturn", "uranus"],
 		"teaser_log": "Jupiter, Saturn, Uranus, and Neptune.",
 	},
 	{
