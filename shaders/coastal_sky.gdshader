@@ -8,6 +8,8 @@ uniform vec4 sun_color : source_color = vec4(1.0, 0.96, 0.82, 1.0);
 uniform vec3 sun_direction = vec3(0.42, 0.34, -0.84);
 uniform float sun_disc_radius : hint_range(0.01, 0.20) = 0.055;
 uniform float starfield_strength : hint_range(0.0, 1.0) = 0.0;
+uniform vec4 cloud_band_color : source_color = vec4(1.0, 0.90, 0.78, 1.0);
+uniform float cloud_band_strength : hint_range(0.0, 1.0) = 0.24;
 
 float star_hash(vec3 p) {
 	p = fract(p * 0.3183099 + vec3(0.13, 0.27, 0.41));
@@ -19,27 +21,35 @@ void sky() {
 	vec3 dir = normalize(EYEDIR);
 	float y = dir.y;
 
-	// Smooth 3-stop flat-vector sky gradient (zero noisy textures)
+	// Smooth 4-stop flat-vector atmospheric gradient with warm/storm horizon glow band
 	vec3 sky_col;
 	if (y >= 0.0) {
-		float lower_t = smoothstep(0.0, 0.24, y);
-		float upper_t = smoothstep(0.20, 0.88, y);
-		sky_col = mix(horizon_color.rgb, mid_sky_color.rgb, lower_t);
-		sky_col = mix(sky_col, zenith_color.rgb, upper_t);
+		float band_t = smoothstep(0.0, 0.11, y);
+		float mid_t = smoothstep(0.09, 0.34, y);
+		float top_t = smoothstep(0.30, 0.90, y);
+		vec3 warm_lower = mix(horizon_color.rgb, mid_sky_color.rgb, 0.35);
+		sky_col = mix(horizon_color.rgb, warm_lower, band_t);
+		sky_col = mix(sky_col, mid_sky_color.rgb, mid_t);
+		sky_col = mix(sky_col, zenith_color.rgb, top_t);
+
+		// Soft stylized volumetric cloud-band strata integrated into the sky dome
+		float strata = 0.5 + 0.5 * sin(y * 34.0 + dir.x * 3.2 + TIME * 0.06);
+		float strata_mask = smoothstep(0.03, 0.14, y) * (1.0 - smoothstep(0.24, 0.52, y));
+		sky_col = mix(sky_col, cloud_band_color.rgb, smoothstep(0.58, 0.74, strata) * strata_mask * cloud_band_strength);
 	} else {
 		float sea_t = smoothstep(0.0, -0.35, y);
 		sky_col = mix(horizon_color.rgb * 0.88, ground_color.rgb, sea_t);
 	}
 
-	// Crisp flat-vector sun disc & two concentric soft halo rings
+	// Crisp flat-vector sun/moon disc & two concentric soft halo rings
 	vec3 sdir = normalize(sun_direction);
 	float ang = acos(clamp(dot(dir, sdir), -1.0, 1.0));
-	float halo_outer = 1.0 - smoothstep(sun_disc_radius * 2.2, sun_disc_radius * 4.8, ang);
-	float halo_inner = 1.0 - smoothstep(sun_disc_radius * 1.15, sun_disc_radius * 2.15, ang);
+	float halo_outer = 1.0 - smoothstep(sun_disc_radius * 2.2, sun_disc_radius * 5.2, ang);
+	float halo_inner = 1.0 - smoothstep(sun_disc_radius * 1.15, sun_disc_radius * 2.2, ang);
 	float sun_disc = 1.0 - smoothstep(sun_disc_radius * 0.92, sun_disc_radius, ang);
 
-	sky_col = mix(sky_col, sun_color.rgb, halo_outer * 0.20);
-	sky_col = mix(sky_col, sun_color.rgb, halo_inner * 0.36);
+	sky_col = mix(sky_col, sun_color.rgb, halo_outer * 0.22);
+	sky_col = mix(sky_col, sun_color.rgb, halo_inner * 0.38);
 	sky_col = mix(sky_col, sun_color.rgb, sun_disc);
 
 	// Optional crisp geometric stars for airless/deep-space worlds (0.0 on Earth)

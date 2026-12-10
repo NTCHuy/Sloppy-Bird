@@ -35,15 +35,26 @@ var _next_powerup_x: float = 28.0
 var _finale_spawned: bool = false
 var _rng := RandomNumberGenerator.new()
 
-# Coastal Cliffs / Stratospheric Gale (Earth Act I) flat-vector 3D backdrop
+# Coastal Cliffs / Stratospheric Gale (Earth Act I) 5-layer flat-vector 3D vista
 var _coastal_world: Node3D
 var _sea_mat: StandardMaterial3D
 var _horizon_mat: StandardMaterial3D
 var _coastal_cloud_mat: StandardMaterial3D
+var _mist_wisp_mat: StandardMaterial3D
+var _archipelago_mat: StandardMaterial3D
+var _archipelago_crest_mat: StandardMaterial3D
+var _peninsula_mat: StandardMaterial3D
+var _peninsula_cliff_mat: StandardMaterial3D
+var _wave_layers: Array[Dictionary] = []
+var _ocean_shimmer_bars: Array[MeshInstance3D] = []
 var _hill_layers: Array[Dictionary] = []
 var _coastal_clouds: Array[Node3D] = []
 var _breeze_ribbons: Array[MeshInstance3D] = []
+var _fg_mist_wisps: Array[MeshInstance3D] = []
+var _lighthouse_beams: Array[Node3D] = []
 var _turbine_rotors: Array[Node3D] = []
+var _blinking_beacons: Array[StandardMaterial3D] = []
+var _anim_time: float = 0.0
 
 # Chapter 2 Storm FX & IASA Facility Setpiece
 var _storm_fx_root: Node3D
@@ -194,6 +205,8 @@ func apply_planet_environment(planet_id: String) -> void:
 		sm.set_shader_parameter("ground_color", gnd_col)
 		sm.set_shader_parameter("sun_color", current_planet.get("sun_color", Color(1.0, 0.96, 0.82)))
 		sm.set_shader_parameter("starfield_strength", 1.0 if bool(current_planet.get("airless", false)) else 0.0)
+		sm.set_shader_parameter("cloud_band_color", Color(0.24, 0.48, 0.58) if is_gale else Color(1.0, 0.90, 0.78))
+		sm.set_shader_parameter("cloud_band_strength", 0.34 if is_gale else (0.24 if is_coastal else 0.0))
 	if env:
 		env.ambient_light_color = current_planet.get("ambient_color", Color(0.62, 0.76, 0.92))
 		env.ambient_light_energy = 0.78 if not bool(current_planet.get("airless", false)) else 0.38
@@ -271,11 +284,25 @@ func _handle_pointer_tap(screen_x: float) -> void:
 
 
 func _process(delta: float) -> void:
+	_anim_time += delta
 	# Rotate all minimalist white wind turbine blades cleanly
 	var spin_spd := 4.2 if current_planet_id == "earth_gale" else 2.1
 	for rotor in _turbine_rotors:
 		if is_instance_valid(rotor):
 			rotor.rotation.z -= delta * spin_spd
+
+	# Rotate lighthouse volumetric light beams
+	for beam in _lighthouse_beams:
+		if is_instance_valid(beam):
+			beam.rotation.y += delta * 1.15
+
+	# Pulse blinking red aviation beacons on Ch. 2 aerospace towers
+	if not _blinking_beacons.is_empty():
+		var blink := 0.5 + 0.5 * sin(_anim_time * 7.5)
+		var b_col := Color(1.0, 0.22, 0.22) if blink > 0.45 else Color(0.35, 0.08, 0.10)
+		for bmat in _blinking_beacons:
+			if is_instance_valid(bmat):
+				bmat.albedo_color = b_col
 
 	if _coastal_world.visible:
 		_coastal_world.global_position.x = bird.global_position.x
@@ -442,26 +469,23 @@ func _spawn_obstacle_pair(x_pos: float) -> void:
 
 
 func _spawn_earth_coastal_obstacle(x_pos: float, gap_y: float, half_gap: float) -> void:
-	## Flat-vector Chapter 1 coastal landmarks: geometric sea stacks + rotating white wind turbines.
+	## Architectural Act I obstacles:
+	## - Ch. 1: Rugged layered basalt sea-stacks with grass/foam ledges & hanging sea-arch cliffs.
+	## - Ch. 2: Sleek aerospace weather towers & radar pylons with blinking red aviation beacons.
 	var sea_y := -6.2
 	var bot_top_y := gap_y - half_gap
-	var stack_h := maxf(bot_top_y - sea_y, 1.4)
-	var bot_root := _make_coastal_sea_stack(stack_h)
-	bot_root.position = Vector3(x_pos, sea_y + stack_h * 0.5, 0.0)
+	var bot_h := maxf(bot_top_y - sea_y, 1.8)
+	var top_bot_y := gap_y + half_gap
+	var top_h := maxf(8.5 - top_bot_y, 1.8)
+
+	var is_gale := (current_planet_id == "earth_gale")
+	var bot_root := _make_aerospace_weather_tower(bot_h) if is_gale else _make_basalt_sea_stack(bot_h)
+	bot_root.position = Vector3(x_pos, sea_y + bot_h * 0.5, 0.0)
 	add_child(bot_root)
 
-	# Upper obstacle: alternate between a high minimalist white wind turbine or geometric sky cliff arch
-	var top_bot_y := gap_y + half_gap
-	var top_root: Node3D
-	if _rng.randf() < 0.6:
-		top_root = _make_inverted_coastal_turbine(top_bot_y)
-	else:
-		var arch_h := maxf(8.5 - top_bot_y, 1.4)
-		top_root = _make_coastal_arch_pillar(arch_h)
-		top_root.position = Vector3(x_pos, top_bot_y + arch_h * 0.5, 0.0)
-	if top_root.get_parent() == null:
-		top_root.position.x = x_pos
-		add_child(top_root)
+	var top_root := _make_aerospace_radar_pylon(top_h) if is_gale else _make_basalt_overhang(top_h)
+	top_root.position = Vector3(x_pos, top_bot_y + top_h * 0.5, 0.0)
+	add_child(top_root)
 
 	_obstacles.append({
 		"x": x_pos,
@@ -474,94 +498,254 @@ func _spawn_earth_coastal_obstacle(x_pos: float, gap_y: float, half_gap: float) 
 	})
 
 
-func _make_coastal_sea_stack(height: float) -> Node3D:
-	var is_gale := (current_planet_id == "earth_gale")
+func _make_basalt_sea_stack(height: float) -> Node3D:
+	## Ch. 1: Rugged layered basalt sea-stack topped with emerald grass turf & ocean foam collar.
 	var root := Node3D.new()
-	var rock := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.88
-	cyl.bottom_radius = 1.28
-	cyl.height = height
-	cyl.radial_segments = 6 # Crisp flat-vector hexagonal silhouette
-	rock.mesh = cyl
-	var rock_col := Color(0.18, 0.26, 0.40) if is_gale else Color(0.86, 0.62, 0.42)
-	rock.material_override = _make_flat_toon_mat(rock_col, 0.35)
-	root.add_child(rock)
+	var mat_dark := _make_flat_toon_mat(Color(0.32, 0.34, 0.42), 0.30)
+	var mat_warm := _make_flat_toon_mat(Color(0.76, 0.54, 0.38), 0.35)
+	var mat_sand := _make_flat_toon_mat(Color(0.88, 0.70, 0.50), 0.40)
+	var mat_grass := _make_flat_toon_mat(Color(0.24, 0.74, 0.46), 0.48)
 
-	# Lush emerald grass cap (or stormy slate-teal cap on Gale)
-	var cap := MeshInstance3D.new()
-	var cap_c := CylinderMesh.new()
-	cap_c.top_radius = 0.94
-	cap_c.bottom_radius = 0.92
-	cap_c.height = 0.32
-	cap_c.radial_segments = 6
-	cap.mesh = cap_c
-	cap.position = Vector3(0.0, height * 0.5 - 0.14, 0.0)
-	var cap_col := Color(0.14, 0.46, 0.52) if is_gale else Color(0.24, 0.72, 0.46)
-	cap.material_override = _make_flat_toon_mat(cap_col, 0.45)
-	root.add_child(cap)
+	# 3 stepped hexagonal/heptagonal basalt strata
+	var strata_mats := [mat_dark, mat_warm, mat_sand]
+	var strata_fracs := [0.42, 0.34, 0.24]
+	var strata_r := [[1.28, 1.48], [1.04, 1.24], [0.84, 1.02]]
+	var cur_y := -height * 0.5
+	for i in range(3):
+		var sh := height * float(strata_fracs[i])
+		var seg := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = float(strata_r[i][0])
+		cyl.bottom_radius = float(strata_r[i][1])
+		cyl.height = sh + 0.06
+		cyl.radial_segments = 6 + (i % 2)
+		seg.mesh = cyl
+		seg.position = Vector3(0.0, cur_y + sh * 0.5, 0.0)
+		seg.rotation.y = float(i) * 0.42
+		seg.material_override = strata_mats[i]
+		root.add_child(seg)
+		cur_y += sh
 
-	# Crisp white/teal sea-foam collar at ocean waterline
+	# Overhanging emerald grass ledge + tiny geometric boulder/grass tufts
+	var turf := MeshInstance3D.new()
+	var tcyl := CylinderMesh.new()
+	tcyl.top_radius = 0.94
+	tcyl.bottom_radius = 0.88
+	tcyl.height = 0.32
+	tcyl.radial_segments = 7
+	turf.mesh = tcyl
+	turf.position = Vector3(0.0, height * 0.5 - 0.14, 0.0)
+	turf.material_override = mat_grass
+	root.add_child(turf)
+
+	for tx in [-0.36, 0.28]:
+		var tuft := MeshInstance3D.new()
+		var tbox := BoxMesh.new()
+		tbox.size = Vector3(0.26, 0.22, 0.24)
+		tuft.mesh = tbox
+		tuft.position = Vector3(tx, height * 0.5 + 0.06, 0.12)
+		tuft.rotation = Vector3(0.0, 0.3, 0.25 if tx < 0.0 else -0.22)
+		tuft.material_override = mat_grass
+		root.add_child(tuft)
+
+	# Layered white ocean-foam collar & outer ripple ring at waterline
 	var foam := MeshInstance3D.new()
 	var fc := CylinderMesh.new()
-	fc.top_radius = 1.38
-	fc.bottom_radius = 1.44
+	fc.top_radius = 1.54
+	fc.bottom_radius = 1.62
 	fc.height = 0.14
-	fc.radial_segments = 10
+	fc.radial_segments = 12
 	foam.mesh = fc
-	foam.position = Vector3(0.0, -height * 0.5 + 0.08, 0.0)
-	var foam_col := Color(0.55, 0.88, 0.94, 0.88) if is_gale else Color(0.95, 0.99, 1.0, 0.92)
-	foam.material_override = _make_unshaded_mat(foam_col)
+	foam.position = Vector3(0.0, -height * 0.5 + 0.07, 0.0)
+	foam.material_override = _make_unshaded_mat(Color(0.96, 0.99, 1.0, 0.92))
 	root.add_child(foam)
 	return root
 
 
-func _make_coastal_arch_pillar(height: float) -> Node3D:
-	var is_gale := (current_planet_id == "earth_gale")
+func _make_basalt_overhang(height: float) -> Node3D:
+	## Ch. 1: Sculpted upper basalt sea-arch overhang descending from skyward cliff ledge.
 	var root := Node3D.new()
-	var rock := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 1.18
-	cyl.bottom_radius = 0.82
-	cyl.height = height
-	cyl.radial_segments = 6
-	rock.mesh = cyl
-	var col := Color(0.15, 0.22, 0.36) if is_gale else Color(0.82, 0.56, 0.38)
-	rock.material_override = _make_flat_toon_mat(col, 0.35)
-	root.add_child(rock)
-	if is_gale:
-		# Blinking red aerospace perimeter beacon on upper cliff arch
-		var beacon := MeshInstance3D.new()
-		var bsph := SphereMesh.new()
-		bsph.radius = 0.16
-		bsph.height = 0.32
-		beacon.mesh = bsph
-		beacon.position = Vector3(0.0, -height * 0.5 + 0.16, 0.0)
-		beacon.material_override = _make_unshaded_mat(Color(1.0, 0.28, 0.28))
-		root.add_child(beacon)
+	var mat_dark := _make_flat_toon_mat(Color(0.30, 0.32, 0.40), 0.30)
+	var mat_warm := _make_flat_toon_mat(Color(0.74, 0.52, 0.36), 0.35)
+	var mat_moss := _make_flat_toon_mat(Color(0.24, 0.70, 0.44), 0.45)
+
+	var upper := MeshInstance3D.new()
+	var uc := CylinderMesh.new()
+	uc.top_radius = 1.38
+	uc.bottom_radius = 1.02
+	uc.height = height * 0.65
+	uc.radial_segments = 6
+	upper.mesh = uc
+	upper.position = Vector3(0.0, height * 0.175, 0.0)
+	upper.material_override = mat_warm
+	root.add_child(upper)
+
+	var lower := MeshInstance3D.new()
+	var lc := CylinderMesh.new()
+	lc.top_radius = 1.02
+	lc.bottom_radius = 0.78
+	lc.height = height * 0.38
+	lc.radial_segments = 7
+	lower.mesh = lc
+	lower.position = Vector3(0.0, -height * 0.31, 0.0)
+	lower.rotation.y = 0.45
+	lower.material_override = mat_dark
+	root.add_child(lower)
+
+	var lip := MeshInstance3D.new()
+	var lip_c := CylinderMesh.new()
+	lip_c.top_radius = 0.84
+	lip_c.bottom_radius = 0.74
+	lip_c.height = 0.22
+	lip_c.radial_segments = 7
+	lip.mesh = lip_c
+	lip.position = Vector3(0.0, -height * 0.5 + 0.12, 0.0)
+	lip.material_override = mat_moss
+	root.add_child(lip)
 	return root
 
 
-func _make_inverted_coastal_turbine(hub_y: float) -> Node3D:
+func _make_aerospace_weather_tower(height: float) -> Node3D:
+	## Ch. 2: Sleek grounded aerospace weather tower with radar dish & blinking red beacon.
 	var root := Node3D.new()
-	var mast_h := maxf(8.5 - hub_y, 2.0)
-	root.position = Vector3(0.0, hub_y, 0.0)
+	var mat_white := _make_flat_toon_mat(Color(0.94, 0.97, 1.0), 0.45)
+	var mat_navy := _make_flat_toon_mat(Color(0.14, 0.24, 0.44), 0.40)
+	var mat_cyan := _make_unshaded_mat(Color(0.32, 0.90, 1.0))
 
-	var white_mat := _make_flat_toon_mat(Color(0.96, 0.98, 1.0), 0.45)
-	var mast := MeshInstance3D.new()
-	var mcyl := CylinderMesh.new()
-	mcyl.top_radius = 0.28
-	mcyl.bottom_radius = 0.18
-	mcyl.height = mast_h
-	mcyl.radial_segments = 10
-	mast.mesh = mcyl
-	mast.position = Vector3(0.0, mast_h * 0.5, 0.0)
-	mast.material_override = white_mat
-	root.add_child(mast)
+	# Offshore concrete caisson base + sea-foam collar
+	var base := MeshInstance3D.new()
+	var bc := CylinderMesh.new()
+	bc.top_radius = 1.08
+	bc.bottom_radius = 1.24
+	bc.height = 0.75
+	bc.radial_segments = 8
+	base.mesh = bc
+	base.position = Vector3(0.0, -height * 0.5 + 0.37, 0.0)
+	base.material_override = mat_navy
+	root.add_child(base)
 
-	var hub := _make_wind_turbine_rotor(1.45, white_mat)
-	hub.position = Vector3(0.0, 0.25, 0.24)
-	root.add_child(hub)
+	var foam := MeshInstance3D.new()
+	var fc := CylinderMesh.new()
+	fc.top_radius = 1.32
+	fc.bottom_radius = 1.38
+	fc.height = 0.14
+	fc.radial_segments = 12
+	foam.mesh = fc
+	foam.position = Vector3(0.0, -height * 0.5 + 0.07, 0.0)
+	foam.material_override = _make_unshaded_mat(Color(0.55, 0.88, 0.94, 0.88))
+	root.add_child(foam)
+
+	# Tapered matte-white aerospace tower shaft
+	var shaft_h := maxf(height - 0.85, 0.8)
+	var shaft := MeshInstance3D.new()
+	var sc := CylinderMesh.new()
+	sc.top_radius = 0.42
+	sc.bottom_radius = 0.72
+	sc.height = shaft_h
+	sc.radial_segments = 8
+	shaft.mesh = sc
+	shaft.position = Vector3(0.0, -height * 0.5 + 0.7 + shaft_h * 0.5, 0.0)
+	shaft.material_override = mat_white
+	root.add_child(shaft)
+
+	# Cyan sensor telemetry collar near top
+	var collar := MeshInstance3D.new()
+	var cc := CylinderMesh.new()
+	cc.top_radius = 0.56
+	cc.bottom_radius = 0.56
+	cc.height = 0.22
+	cc.radial_segments = 8
+	collar.mesh = cc
+	collar.position = Vector3(0.0, height * 0.5 - 0.55, 0.0)
+	collar.material_override = mat_navy
+	root.add_child(collar)
+
+	var strip := MeshInstance3D.new()
+	var stc := CylinderMesh.new()
+	stc.top_radius = 0.58
+	stc.bottom_radius = 0.58
+	stc.height = 0.08
+	stc.radial_segments = 8
+	strip.mesh = stc
+	strip.position = Vector3(0.0, height * 0.5 - 0.55, 0.0)
+	strip.material_override = mat_cyan
+	root.add_child(strip)
+
+	# Angled flat-vector radar dish + blinking red aviation beacon
+	var dish := MeshInstance3D.new()
+	var dc := CylinderMesh.new()
+	dc.top_radius = 0.48
+	dc.bottom_radius = 0.08
+	dc.height = 0.24
+	dc.radial_segments = 10
+	dish.mesh = dc
+	dish.position = Vector3(-0.32, height * 0.5 - 0.24, 0.16)
+	dish.rotation = Vector3(0.3, 0.0, 0.85)
+	dish.material_override = mat_white
+	root.add_child(dish)
+
+	var beacon := MeshInstance3D.new()
+	var bsph := SphereMesh.new()
+	bsph.radius = 0.18
+	bsph.height = 0.36
+	beacon.mesh = bsph
+	beacon.position = Vector3(0.0, height * 0.5 - 0.08, 0.0)
+	var bmat := _make_unshaded_mat(Color(1.0, 0.24, 0.24))
+	beacon.material_override = bmat
+	_blinking_beacons.append(bmat)
+	root.add_child(beacon)
+	return root
+
+
+func _make_aerospace_radar_pylon(height: float) -> Node3D:
+	## Ch. 2: Sleek upper aerospace radar pylon with cyan sensor ring & blinking red beacon.
+	var root := Node3D.new()
+	var mat_white := _make_flat_toon_mat(Color(0.92, 0.96, 1.0), 0.45)
+	var mat_navy := _make_flat_toon_mat(Color(0.14, 0.24, 0.44), 0.40)
+	var mat_cyan := _make_unshaded_mat(Color(0.32, 0.90, 1.0))
+
+	var body := MeshInstance3D.new()
+	var bc := CylinderMesh.new()
+	bc.top_radius = 0.78
+	bc.bottom_radius = 0.36
+	bc.height = height
+	bc.radial_segments = 8
+	body.mesh = bc
+	body.material_override = mat_navy
+	root.add_child(body)
+
+	var sleeve := MeshInstance3D.new()
+	var slc := CylinderMesh.new()
+	slc.top_radius = 0.64
+	slc.bottom_radius = 0.46
+	slc.height = height * 0.48
+	slc.radial_segments = 8
+	sleeve.mesh = slc
+	sleeve.position = Vector3(0.0, -height * 0.12, 0.0)
+	sleeve.material_override = mat_white
+	root.add_child(sleeve)
+
+	var ring := MeshInstance3D.new()
+	var rc := CylinderMesh.new()
+	rc.top_radius = 0.52
+	rc.bottom_radius = 0.52
+	rc.height = 0.10
+	rc.radial_segments = 8
+	ring.mesh = rc
+	ring.position = Vector3(0.0, -height * 0.5 + 0.42, 0.0)
+	ring.material_override = mat_cyan
+	root.add_child(ring)
+
+	var beacon := MeshInstance3D.new()
+	var bsph := SphereMesh.new()
+	bsph.radius = 0.18
+	bsph.height = 0.36
+	beacon.mesh = bsph
+	beacon.position = Vector3(0.0, -height * 0.5 + 0.10, 0.0)
+	var bmat := _make_unshaded_mat(Color(1.0, 0.24, 0.24))
+	beacon.material_override = bmat
+	_blinking_beacons.append(bmat)
+	root.add_child(beacon)
 	return root
 
 
@@ -750,85 +934,193 @@ func _update_finale_rings(delta: float) -> void:
 
 
 func _build_coastal_cliffs_environment() -> void:
+	## 5-Layer Illustrated Flat-Vector Parallax Coastal Vista:
+	## Layer 1 (Sky): Multi-stop sky shader + soft volumetric cloud bands
+	## Layer 2 (Distant Archipelago): Jagged coastal cliffs & islands in atmospheric haze
+	## Layer 3 (Ocean Surface): Deep sea + specular horizon shimmer + 3 animated wave/foam layers
+	## Layer 4 (Midground Peninsula): Rolling hills, rotating-beam lighthouse, grounded wind turbines
+	## Layer 5 (Foreground Atmosphere): Drifting foreground mist wisps & Ch. 2 storm rain/wind
 	_coastal_world = Node3D.new()
 	_coastal_world.name = "CoastalCliffsBackdrop"
 	add_child(_coastal_world)
 
-	# 1. Flat-Shaded Ocean Plane + Distant Horizon Shimmer
-	var sea := MeshInstance3D.new()
-	var splane := PlaneMesh.new()
-	splane.size = Vector2(220.0, 110.0)
-	sea.mesh = splane
-	sea.position = Vector3(0.0, -6.2, -32.0)
-	_sea_mat = _make_unshaded_mat(Color(0.11, 0.53, 0.74))
-	sea.material_override = _sea_mat
-	_coastal_world.add_child(sea)
-
-	var horizon_bar := MeshInstance3D.new()
-	var hplane := PlaneMesh.new()
-	hplane.size = Vector2(220.0, 12.0)
-	horizon_bar.mesh = hplane
-	horizon_bar.position = Vector3(0.0, -6.16, -68.0)
-	_horizon_mat = _make_unshaded_mat(Color(0.56, 0.85, 0.90))
-	horizon_bar.material_override = _horizon_mat
-	_coastal_world.add_child(horizon_bar)
-
-	# 2. Three Layered Flat-Shaded Parallax Hill Ridges (no noisy textures)
-	var ridge_specs := [
-		{"z": -44.0, "y": -6.2, "col": Color(0.46, 0.64, 0.84), "amp": 7.5, "freq": 0.08, "speed": 0.08, "turbines": false},
-		{"z": -28.0, "y": -6.2, "col": Color(0.22, 0.60, 0.56), "amp": 5.4, "freq": 0.12, "speed": 0.20, "turbines": false},
-		{"z": -15.0, "y": -6.2, "col": Color(0.17, 0.54, 0.42), "amp": 3.8, "freq": 0.16, "speed": 0.38, "turbines": true},
-	]
 	var tile_w := 96.0
 	var turbine_mat := _make_flat_toon_mat(Color(0.97, 0.98, 1.0), 0.45)
 
-	for spec in ridge_specs:
-		var tiles: Array[Node3D] = []
-		var rmesh := _build_ridge_mesh(tile_w, float(spec["amp"]), float(spec["freq"]))
-		var rmat := _make_unshaded_mat(spec["col"])
-		for t_idx in range(2):
-			var holder := Node3D.new()
-			holder.position = Vector3((float(t_idx) - 0.5) * tile_w, float(spec["y"]), float(spec["z"]))
-			var mi := MeshInstance3D.new()
-			mi.mesh = rmesh
-			mi.material_override = rmat
-			holder.add_child(mi)
-
-			if bool(spec["turbines"]):
-				for tx in [-28.0, -4.0, 22.0]:
-					var ty := _sample_ridge_height(tx, float(spec["amp"]), float(spec["freq"]))
-					var turb := _make_background_wind_turbine(turbine_mat)
-					turb.position = Vector3(tx, ty - 0.15, 0.2)
-					holder.add_child(turb)
-
-			_coastal_world.add_child(holder)
-			tiles.append(holder)
-		_hill_layers.append({"tiles": tiles, "width": tile_w, "speed": float(spec["speed"]), "mat": rmat})
-
-	# 3. Crisp Flat-Vector Coastal / Storm Cloud Banks
-	_coastal_cloud_mat = _make_unshaded_mat(Color(1.0, 0.97, 0.92, 0.94))
+	# --- LAYER 1: Soft Volumetric Cloud Bands ---
+	_coastal_cloud_mat = _make_unshaded_mat(Color(1.0, 0.97, 0.92, 0.90))
 	for i in range(10):
 		var cnode := Node3D.new()
 		cnode.position = Vector3(
-			-34.0 + float(i) * 7.6,
-			_rng.randf_range(2.2, 6.2),
-			_rng.randf_range(-24.0, -10.0)
+			-38.0 + float(i) * 8.4,
+			_rng.randf_range(2.4, 6.4),
+			_rng.randf_range(-52.0, -34.0)
 		)
 		for p in range(3):
 			var puff := MeshInstance3D.new()
 			var sph := SphereMesh.new()
-			sph.radius = _rng.randf_range(1.1, 1.9)
+			sph.radius = _rng.randf_range(1.2, 2.2)
 			sph.height = sph.radius * 1.15
 			puff.mesh = sph
-			puff.position = Vector3(float(p - 1) * 1.35, 0.15 if p == 1 else -0.1, 0.0)
-			puff.scale = Vector3(1.45, 0.68, 0.55)
+			puff.position = Vector3(float(p - 1) * 1.65, 0.14 if p == 1 else -0.1, 0.0)
+			puff.scale = Vector3(1.85, 0.58, 0.50)
 			puff.material_override = _coastal_cloud_mat
 			cnode.add_child(puff)
 		_coastal_world.add_child(cnode)
 		_coastal_clouds.append(cnode)
 
-	# 4. Soft Translucent Sea Breeze Streaks
-	var breeze_mat := _make_unshaded_mat(Color(1.0, 0.98, 0.92, 0.28))
+	# --- LAYER 2: Distant Archipelago (Jagged Coastal Cliffs & Islands in Atmospheric Haze) ---
+	_archipelago_mat = _make_unshaded_mat(Color(0.49, 0.65, 0.84))
+	_archipelago_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_archipelago_crest_mat = _make_unshaded_mat(Color(0.68, 0.80, 0.94, 0.72))
+	_archipelago_crest_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var arch_mesh := _build_archipelago_mesh(tile_w, 8.6)
+	var arch_tiles: Array[Node3D] = []
+	for t_idx in range(2):
+		var holder := Node3D.new()
+		holder.position = Vector3((float(t_idx) - 0.5) * tile_w, -6.2, -46.0)
+		var mi := MeshInstance3D.new()
+		mi.mesh = arch_mesh
+		mi.material_override = _archipelago_mat
+		holder.add_child(mi)
+
+		var crest := MeshInstance3D.new()
+		crest.mesh = arch_mesh
+		crest.position = Vector3(0.4, 0.25, -0.4)
+		crest.material_override = _archipelago_crest_mat
+		holder.add_child(crest)
+		_coastal_world.add_child(holder)
+		arch_tiles.append(holder)
+	_hill_layers.append({"tiles": arch_tiles, "width": tile_w, "speed": 0.07, "mat": _archipelago_mat})
+
+	# --- LAYER 3: Ocean Surface (Base Sea + Specular Horizon Shimmer + 3 Animated Wave Silhouettes) ---
+	var sea := MeshInstance3D.new()
+	var splane := PlaneMesh.new()
+	splane.size = Vector2(240.0, 120.0)
+	sea.mesh = splane
+	sea.position = Vector3(0.0, -6.25, -36.0)
+	_sea_mat = _make_unshaded_mat(Color(0.08, 0.45, 0.68))
+	sea.material_override = _sea_mat
+	_coastal_world.add_child(sea)
+
+	# Specular horizon shimmer bars beneath the sun
+	_horizon_mat = _make_unshaded_mat(Color(1.0, 0.86, 0.64, 0.58))
+	var shimmer_widths := [52.0, 36.0, 22.0, 13.0]
+	var shimmer_zs := [-68.0, -58.0, -48.0, -39.0]
+	for i in range(shimmer_widths.size()):
+		var sb := MeshInstance3D.new()
+		var sp := PlaneMesh.new()
+		sp.size = Vector2(shimmer_widths[i], 0.55)
+		sb.mesh = sp
+		sb.position = Vector3(12.0, -6.20, shimmer_zs[i])
+		sb.material_override = _horizon_mat
+		_coastal_world.add_child(sb)
+		_ocean_shimmer_bars.append(sb)
+
+	# 3 Animated Wave Silhouette Strips with Whitecap Foam Lines
+	var wave_specs := [
+		{"z": -34.0, "y": -6.12, "col": Color(0.12, 0.54, 0.76), "foam": Color(0.84, 0.96, 1.0, 0.55), "amp": 0.24, "freq": 0.22, "speed": 0.14},
+		{"z": -22.0, "y": -6.08, "col": Color(0.15, 0.62, 0.82), "foam": Color(0.92, 0.98, 1.0, 0.70), "amp": 0.30, "freq": 0.28, "speed": 0.24},
+		{"z": -9.5,  "y": -6.05, "col": Color(0.18, 0.68, 0.86), "foam": Color(0.96, 1.0, 1.0, 0.85),  "amp": 0.34, "freq": 0.34, "speed": 0.38},
+	]
+	for i in range(wave_specs.size()):
+		var ws: Dictionary = wave_specs[i]
+		var wmesh := _build_wave_strip_mesh(tile_w, float(ws["amp"]), float(ws["freq"]))
+		var fmesh := _build_wave_foam_mesh(tile_w, float(ws["amp"]), float(ws["freq"]))
+		var wmat := _make_unshaded_mat(ws["col"])
+		wmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var fmat := _make_unshaded_mat(ws["foam"])
+		fmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var wtiles: Array[Node3D] = []
+		for t_idx in range(2):
+			var wholder := Node3D.new()
+			wholder.position = Vector3((float(t_idx) - 0.5) * tile_w, float(ws["y"]), float(ws["z"]))
+			var wmi := MeshInstance3D.new()
+			wmi.mesh = wmesh
+			wmi.material_override = wmat
+			wholder.add_child(wmi)
+			var fmi := MeshInstance3D.new()
+			fmi.mesh = fmesh
+			fmi.position = Vector3(0.0, 0.04, 0.05)
+			fmi.material_override = fmat
+			wholder.add_child(fmi)
+			_coastal_world.add_child(wholder)
+			wtiles.append(wholder)
+		_wave_layers.append({
+			"tiles": wtiles,
+			"width": tile_w,
+			"speed": float(ws["speed"]),
+			"base_y": float(ws["y"]),
+			"phase": float(i) * 1.4,
+			"wmat": wmat,
+			"fmat": fmat,
+		})
+
+	# --- LAYER 4: Midground Peninsula, Rotating-Beam Lighthouse & Grounded Wind Turbines ---
+	_peninsula_mat = _make_unshaded_mat(Color(0.18, 0.58, 0.46))
+	_peninsula_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_peninsula_cliff_mat = _make_unshaded_mat(Color(0.84, 0.66, 0.46))
+	_peninsula_cliff_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var pen_mesh := _build_ridge_mesh(tile_w, 4.4, 0.14)
+	var cliff_mesh := _build_ridge_mesh(tile_w, 2.0, 0.14)
+	var pen_tiles: Array[Node3D] = []
+	for t_idx in range(2):
+		var holder := Node3D.new()
+		holder.position = Vector3((float(t_idx) - 0.5) * tile_w, -6.2, -17.0)
+
+		var mi := MeshInstance3D.new()
+		mi.mesh = pen_mesh
+		mi.material_override = _peninsula_mat
+		holder.add_child(mi)
+
+		var cmi := MeshInstance3D.new()
+		cmi.mesh = cliff_mesh
+		cmi.position = Vector3(0.0, 0.0, 0.08)
+		cmi.material_override = _peninsula_cliff_mat
+		holder.add_child(cmi)
+
+		# Tiny Coastal Lighthouse with Rotating Light Beam embedded on headland peak
+		var lh_x := 0.0
+		var lh_y := _sample_ridge_height(lh_x, 4.4, 0.14)
+		var lighthouse := _make_coastal_lighthouse()
+		lighthouse.position = Vector3(lh_x, lh_y - 0.55, 0.25)
+		holder.add_child(lighthouse)
+
+		# Grounded Ridge Wind Turbines (masts sunk 1.2u deep into hill crest)
+		for tx in [-30.0, 26.0]:
+			var ty := _sample_ridge_height(tx, 4.4, 0.14)
+			var turb := _make_grounded_ridge_turbine(turbine_mat)
+			turb.position = Vector3(tx, ty - 1.1, 0.22)
+			holder.add_child(turb)
+
+		# Grounded Offshore Wind Turbines anchored into the ocean surface (Z = -12.5)
+		for ox in [-15.0, 14.0]:
+			var oturb := _make_offshore_wind_turbine(turbine_mat)
+			oturb.position = Vector3(ox, 0.0, 4.5) # Local Z=-12.5 in world
+			holder.add_child(oturb)
+
+		_coastal_world.add_child(holder)
+		pen_tiles.append(holder)
+	_hill_layers.append({"tiles": pen_tiles, "width": tile_w, "speed": 0.34, "mat": _peninsula_mat})
+
+	# --- LAYER 5: Foreground Mist Wisps & Chapter 2 Storm Rain/Wind ---
+	_mist_wisp_mat = _make_unshaded_mat(Color(1.0, 0.96, 0.90, 0.14))
+	for i in range(7):
+		var wisp := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3(_rng.randf_range(5.5, 9.5), _rng.randf_range(0.14, 0.26), 0.04)
+		wisp.mesh = box
+		wisp.material_override = _mist_wisp_mat
+		wisp.position = Vector3(
+			_rng.randf_range(-20.0, 28.0),
+			_rng.randf_range(-4.5, 4.8),
+			_rng.randf_range(3.6, 5.2)
+		)
+		_coastal_world.add_child(wisp)
+		_fg_mist_wisps.append(wisp)
+
+	# Soft Mid-Air Breeze Streaks
+	var breeze_mat := _make_unshaded_mat(Color(1.0, 0.98, 0.92, 0.26))
 	for i in range(6):
 		var b := MeshInstance3D.new()
 		var box := BoxMesh.new()
@@ -839,19 +1131,19 @@ func _build_coastal_cliffs_environment() -> void:
 		_coastal_world.add_child(b)
 		_breeze_ribbons.append(b)
 
-	# 5. Chapter 2 Storm FX Root (Rain Streaks, Wind Gust Ribbons, Restricted IASA Silhouette)
+	# Chapter 2 Storm FX Root (Rain Streaks, Wind Gust Ribbons, Restricted IASA Silhouette)
 	_storm_fx_root = Node3D.new()
 	_storm_fx_root.name = "StormFX"
 	_storm_fx_root.visible = false
 	_coastal_world.add_child(_storm_fx_root)
 
 	_rain_particles = GPUParticles3D.new()
-	_rain_particles.amount = 140
+	_rain_particles.amount = 160
 	_rain_particles.lifetime = 0.85
-	_rain_particles.position = Vector3(6.0, 9.5, -1.0)
+	_rain_particles.position = Vector3(6.0, 9.5, 1.5)
 	var rproc := ParticleProcessMaterial.new()
 	rproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	rproc.emission_box_extents = Vector3(18.0, 1.0, 6.0)
+	rproc.emission_box_extents = Vector3(18.0, 1.0, 7.0)
 	rproc.direction = Vector3(-0.36, -1.0, 0.0).normalized()
 	rproc.spread = 4.0
 	rproc.initial_velocity_min = 22.0
@@ -872,11 +1164,10 @@ func _build_coastal_cliffs_environment() -> void:
 		gbox.size = Vector3(_rng.randf_range(4.2, 7.2), 0.065, 0.04)
 		g.mesh = gbox
 		g.material_override = gust_mat
-		g.position = Vector3(_rng.randf_range(-18.0, 26.0), _rng.randf_range(-3.6, 5.2), _rng.randf_range(-3.0, 1.0))
+		g.position = Vector3(_rng.randf_range(-18.0, 26.0), _rng.randf_range(-3.6, 5.2), _rng.randf_range(-3.0, 2.5))
 		_storm_fx_root.add_child(g)
 		_gust_ribbons.append(g)
 
-	# Distant restricted aerospace dome silhouette on the far horizon
 	_distant_iasa_silhouette = Node3D.new()
 	_distant_iasa_silhouette.position = Vector3(14.0, -3.5, -24.0)
 	_storm_fx_root.add_child(_distant_iasa_silhouette)
@@ -908,21 +1199,132 @@ func _build_coastal_cliffs_environment() -> void:
 	_distant_iasa_silhouette.add_child(sbeacon)
 
 
-func _make_background_wind_turbine(mat: Material) -> Node3D:
+func _make_coastal_lighthouse() -> Node3D:
+	var root := Node3D.new()
+	var white_mat := _make_flat_toon_mat(Color(0.98, 0.97, 0.95), 0.4)
+	var coral_mat := _make_flat_toon_mat(Color(0.94, 0.38, 0.28), 0.45)
+	var dark_mat := _make_flat_toon_mat(Color(0.14, 0.20, 0.32), 0.3)
+
+	# Grounded stone base + striped tower
+	var base := MeshInstance3D.new()
+	var bc := CylinderMesh.new()
+	bc.top_radius = 0.38
+	bc.bottom_radius = 0.48
+	bc.height = 0.8
+	bc.radial_segments = 10
+	base.mesh = bc
+	base.position = Vector3(0.0, 0.4, 0.0)
+	base.material_override = dark_mat
+	root.add_child(base)
+
+	var stripe_cols := [white_mat, coral_mat, white_mat]
+	for i in range(3):
+		var seg := MeshInstance3D.new()
+		var sc := CylinderMesh.new()
+		sc.top_radius = 0.24 - float(i) * 0.025
+		sc.bottom_radius = 0.28 - float(i) * 0.025
+		sc.height = 0.72
+		sc.radial_segments = 10
+		seg.mesh = sc
+		seg.position = Vector3(0.0, 1.15 + float(i) * 0.7, 0.0)
+		seg.material_override = stripe_cols[i]
+		root.add_child(seg)
+
+	var lantern := MeshInstance3D.new()
+	var ls := SphereMesh.new()
+	ls.radius = 0.22
+	ls.height = 0.44
+	lantern.mesh = ls
+	lantern.position = Vector3(0.0, 3.05, 0.0)
+	lantern.material_override = _make_unshaded_mat(Color(1.0, 0.94, 0.62))
+	root.add_child(lantern)
+
+	var cap := MeshInstance3D.new()
+	var cc := CylinderMesh.new()
+	cc.top_radius = 0.02
+	cc.bottom_radius = 0.28
+	cc.height = 0.32
+	cap.mesh = cc
+	cap.position = Vector3(0.0, 3.35, 0.0)
+	cap.material_override = coral_mat
+	root.add_child(cap)
+
+	# Rotating volumetric golden light beam
+	var beam_pivot := Node3D.new()
+	beam_pivot.position = Vector3(0.0, 3.05, 0.0)
+	root.add_child(beam_pivot)
+	var beam := MeshInstance3D.new()
+	var bcone := CylinderMesh.new()
+	bcone.top_radius = 0.14
+	bcone.bottom_radius = 1.45
+	bcone.height = 9.5
+	bcone.radial_segments = 12
+	beam.mesh = bcone
+	beam.rotation.z = -PI * 0.5
+	beam.position = Vector3(4.8, 0.0, 0.0)
+	beam.material_override = _make_unshaded_mat(Color(1.0, 0.94, 0.65, 0.20))
+	beam_pivot.add_child(beam)
+	_lighthouse_beams.append(beam_pivot)
+	return root
+
+
+func _make_grounded_ridge_turbine(mat: Material) -> Node3D:
 	var root := Node3D.new()
 	var mast := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.08
-	cyl.bottom_radius = 0.14
-	cyl.height = 3.2
+	cyl.top_radius = 0.07
+	cyl.bottom_radius = 0.15
+	cyl.height = 4.2 # Sunk 1.1u into hill crest so it is 100% grounded
 	cyl.radial_segments = 8
 	mast.mesh = cyl
-	mast.position = Vector3(0.0, 1.6, 0.0)
+	mast.position = Vector3(0.0, 2.1, 0.0)
 	mast.material_override = mat
 	root.add_child(mast)
 
-	var rotor := _make_wind_turbine_rotor(1.25, mat)
-	rotor.position = Vector3(0.0, 3.18, 0.12)
+	var rotor := _make_wind_turbine_rotor(1.35, mat)
+	rotor.position = Vector3(0.0, 4.18, 0.12)
+	root.add_child(rotor)
+	return root
+
+
+func _make_offshore_wind_turbine(mat: Material) -> Node3D:
+	var root := Node3D.new()
+	# Yellow-amber offshore monopile foundation + white sea-foam collar anchored into ocean
+	var base := MeshInstance3D.new()
+	var bc := CylinderMesh.new()
+	bc.top_radius = 0.17
+	bc.bottom_radius = 0.22
+	bc.height = 1.4
+	bc.radial_segments = 8
+	base.mesh = bc
+	base.position = Vector3(0.0, 0.55, 0.0)
+	base.material_override = _make_flat_toon_mat(Color(0.96, 0.76, 0.26), 0.4)
+	root.add_child(base)
+
+	var foam := MeshInstance3D.new()
+	var fc := CylinderMesh.new()
+	fc.top_radius = 0.34
+	fc.bottom_radius = 0.38
+	fc.height = 0.10
+	fc.radial_segments = 10
+	foam.mesh = fc
+	foam.position = Vector3(0.0, 0.10, 0.0)
+	foam.material_override = _make_unshaded_mat(Color(0.94, 0.99, 1.0, 0.85))
+	root.add_child(foam)
+
+	var mast := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.07
+	cyl.bottom_radius = 0.15
+	cyl.height = 4.4
+	cyl.radial_segments = 8
+	mast.mesh = cyl
+	mast.position = Vector3(0.0, 3.3, 0.0)
+	mast.material_override = mat
+	root.add_child(mast)
+
+	var rotor := _make_wind_turbine_rotor(1.50, mat)
+	rotor.position = Vector3(0.0, 5.45, 0.14)
 	root.add_child(rotor)
 	return root
 
@@ -934,7 +1336,7 @@ func _sample_ridge_height(x: float, amp: float, freq: float) -> float:
 func _build_ridge_mesh(width: float, amp: float, freq: float) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var steps := 28
+	var steps := 32
 	var half_w := width * 0.5
 	for i in range(steps):
 		var x0 := lerpf(-half_w, half_w, float(i) / float(steps))
@@ -945,13 +1347,86 @@ func _build_ridge_mesh(width: float, amp: float, freq: float) -> ArrayMesh:
 		var b1 := Vector3(x1, -0.5, 0.0)
 		var t0 := Vector3(x0, y0, 0.0)
 		var t1 := Vector3(x1, y1, 0.0)
+		# Clockwise winding for +Z facing front faces in Godot 4
 		st.set_normal(Vector3(0.0, 0.0, 1.0))
 		st.add_vertex(b0)
-		st.add_vertex(t1)
 		st.add_vertex(t0)
-		st.add_vertex(b0)
-		st.add_vertex(b1)
 		st.add_vertex(t1)
+		st.add_vertex(b0)
+		st.add_vertex(t1)
+		st.add_vertex(b1)
+	return st.commit()
+
+
+func _build_archipelago_mesh(width: float, max_h: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var steps := 36
+	var half_w := width * 0.5
+	for i in range(steps):
+		var x0 := lerpf(-half_w, half_w, float(i) / float(steps))
+		var x1 := lerpf(-half_w, half_w, float(i + 1) / float(steps))
+		var y0 := maxf(0.2, max_h * pow(maxf(0.0, sin(x0 * 0.11) * 0.65 + cos(x0 * 0.23) * 0.35), 1.25))
+		var y1 := maxf(0.2, max_h * pow(maxf(0.0, sin(x1 * 0.11) * 0.65 + cos(x1 * 0.23) * 0.35), 1.25))
+		var b0 := Vector3(x0, -0.5, 0.0)
+		var b1 := Vector3(x1, -0.5, 0.0)
+		var t0 := Vector3(x0, y0, 0.0)
+		var t1 := Vector3(x1, y1, 0.0)
+		st.set_normal(Vector3(0.0, 0.0, 1.0))
+		st.add_vertex(b0)
+		st.add_vertex(t0)
+		st.add_vertex(t1)
+		st.add_vertex(b0)
+		st.add_vertex(t1)
+		st.add_vertex(b1)
+	return st.commit()
+
+
+func _build_wave_strip_mesh(width: float, amp: float, freq: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var steps := 48
+	var half_w := width * 0.5
+	for i in range(steps):
+		var x0 := lerpf(-half_w, half_w, float(i) / float(steps))
+		var x1 := lerpf(-half_w, half_w, float(i + 1) / float(steps))
+		var y0 := amp * absf(sin(x0 * freq))
+		var y1 := amp * absf(sin(x1 * freq))
+		var b0 := Vector3(x0, -1.0, 0.0)
+		var b1 := Vector3(x1, -1.0, 0.0)
+		var t0 := Vector3(x0, y0, 0.0)
+		var t1 := Vector3(x1, y1, 0.0)
+		st.set_normal(Vector3(0.0, 0.0, 1.0))
+		st.add_vertex(b0)
+		st.add_vertex(t0)
+		st.add_vertex(t1)
+		st.add_vertex(b0)
+		st.add_vertex(t1)
+		st.add_vertex(b1)
+	return st.commit()
+
+
+func _build_wave_foam_mesh(width: float, amp: float, freq: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var steps := 48
+	var half_w := width * 0.5
+	for i in range(steps):
+		var x0 := lerpf(-half_w, half_w, float(i) / float(steps))
+		var x1 := lerpf(-half_w, half_w, float(i + 1) / float(steps))
+		var y0 := amp * absf(sin(x0 * freq))
+		var y1 := amp * absf(sin(x1 * freq))
+		var b0 := Vector3(x0, y0 - 0.09, 0.0)
+		var b1 := Vector3(x1, y1 - 0.09, 0.0)
+		var t0 := Vector3(x0, y0 + 0.04, 0.0)
+		var t1 := Vector3(x1, y1 + 0.04, 0.0)
+		st.set_normal(Vector3(0.0, 0.0, 1.0))
+		st.add_vertex(b0)
+		st.add_vertex(t0)
+		st.add_vertex(t1)
+		st.add_vertex(b0)
+		st.add_vertex(t1)
+		st.add_vertex(b1)
 	return st.commit()
 
 
@@ -1103,14 +1578,33 @@ func _update_coastal_parallax(delta: float) -> void:
 			tile.position.x -= scroll_base * spd * delta
 			if tile.position.x < -w:
 				tile.position.x += w * 2.0
+	for wl in _wave_layers:
+		var wtiles: Array = wl["tiles"]
+		var ww: float = float(wl["width"])
+		var wspd: float = float(wl["speed"])
+		var base_y: float = float(wl["base_y"])
+		var ph: float = float(wl["phase"])
+		var bob := sin(_anim_time * 1.9 + ph) * 0.07
+		for tile in wtiles:
+			tile.position.x -= scroll_base * wspd * delta
+			tile.position.y = base_y + bob
+			if tile.position.x < -ww:
+				tile.position.x += ww * 2.0
+	for i in range(_ocean_shimmer_bars.size()):
+		var sb := _ocean_shimmer_bars[i]
+		sb.scale.x = 1.0 + sin(_anim_time * 1.6 + float(i) * 0.9) * 0.08
 	for cn in _coastal_clouds:
-		cn.position.x -= scroll_base * (0.28 if current_planet_id == "earth_gale" else 0.15) * delta
-		if cn.position.x < -42.0:
-			cn.position.x = 42.0
+		cn.position.x -= scroll_base * (0.14 if current_planet_id == "earth_gale" else 0.05) * delta
+		if cn.position.x < -46.0:
+			cn.position.x = 46.0
 	for br in _breeze_ribbons:
 		br.position.x -= (scroll_base * 0.85 + 3.0) * delta
 		if br.position.x < -24.0:
 			br.position.x = 26.0
+	for fw in _fg_mist_wisps:
+		fw.position.x -= (scroll_base * 1.25 + 2.4) * delta
+		if fw.position.x < -28.0:
+			fw.position.x = 30.0
 	if _storm_fx_root and _storm_fx_root.visible:
 		for g in _gust_ribbons:
 			g.position.x -= 22.0 * delta
@@ -1120,17 +1614,32 @@ func _update_coastal_parallax(delta: float) -> void:
 
 func _apply_coastal_palette(is_gale: bool) -> void:
 	if _sea_mat:
-		_sea_mat.albedo_color = Color(0.04, 0.20, 0.28) if is_gale else Color(0.11, 0.53, 0.74)
+		_sea_mat.albedo_color = Color(0.03, 0.16, 0.25) if is_gale else Color(0.08, 0.45, 0.68)
 	if _horizon_mat:
-		_horizon_mat.albedo_color = Color(0.18, 0.42, 0.50) if is_gale else Color(0.56, 0.85, 0.90)
+		_horizon_mat.albedo_color = Color(0.32, 0.62, 0.72, 0.42) if is_gale else Color(1.0, 0.86, 0.64, 0.58)
 	if _coastal_cloud_mat:
-		_coastal_cloud_mat.albedo_color = Color(0.14, 0.28, 0.44, 0.94) if is_gale else Color(1.0, 0.97, 0.92, 0.94)
-	var gale_hills := [Color(0.09, 0.15, 0.28), Color(0.08, 0.23, 0.31), Color(0.07, 0.28, 0.32)]
-	var sun_hills := [Color(0.46, 0.64, 0.84), Color(0.22, 0.60, 0.56), Color(0.17, 0.54, 0.42)]
-	for i in range(_hill_layers.size()):
-		var rmat := _hill_layers[i].get("mat") as StandardMaterial3D
-		if rmat:
-			rmat.albedo_color = gale_hills[i] if is_gale else sun_hills[i]
+		_coastal_cloud_mat.albedo_color = Color(0.14, 0.28, 0.44, 0.92) if is_gale else Color(1.0, 0.97, 0.92, 0.90)
+	if _mist_wisp_mat:
+		_mist_wisp_mat.albedo_color = Color(0.55, 0.88, 0.96, 0.22) if is_gale else Color(1.0, 0.96, 0.90, 0.14)
+	if _archipelago_mat:
+		_archipelago_mat.albedo_color = Color(0.09, 0.15, 0.28) if is_gale else Color(0.49, 0.65, 0.84)
+	if _archipelago_crest_mat:
+		_archipelago_crest_mat.albedo_color = Color(0.16, 0.30, 0.44, 0.70) if is_gale else Color(0.68, 0.80, 0.94, 0.72)
+	if _peninsula_mat:
+		_peninsula_mat.albedo_color = Color(0.08, 0.26, 0.32) if is_gale else Color(0.18, 0.58, 0.46)
+	if _peninsula_cliff_mat:
+		_peninsula_cliff_mat.albedo_color = Color(0.15, 0.24, 0.36) if is_gale else Color(0.84, 0.66, 0.46)
+
+	var gale_waves := [Color(0.05, 0.22, 0.34), Color(0.07, 0.28, 0.40), Color(0.09, 0.34, 0.46)]
+	var sun_waves := [Color(0.12, 0.54, 0.76), Color(0.15, 0.62, 0.82), Color(0.18, 0.68, 0.86)]
+	for i in range(_wave_layers.size()):
+		var wmat := _wave_layers[i].get("wmat") as StandardMaterial3D
+		var fmat := _wave_layers[i].get("fmat") as StandardMaterial3D
+		if wmat:
+			wmat.albedo_color = gale_waves[i] if is_gale else sun_waves[i]
+		if fmat:
+			fmat.albedo_color = Color(0.48, 0.82, 0.90, 0.68) if is_gale else Color(0.94, 0.99, 1.0, 0.72)
+
 	if _storm_fx_root:
 		_storm_fx_root.visible = is_gale
 	if _rain_particles:
@@ -1447,6 +1956,7 @@ func _clear_obstacles_only() -> void:
 			if ob[key] != null and is_instance_valid(ob[key]):
 				ob[key].queue_free()
 	_obstacles.clear()
+	_blinking_beacons.clear()
 	_turbine_rotors = _turbine_rotors.filter(func(r): return is_instance_valid(r) and r.is_inside_tree() and _coastal_world.is_ancestor_of(r))
 
 
