@@ -17,7 +17,7 @@
 - **Act I — Bare Wings (Playable)**
   - **Chapter 1: Earth — Coastal Cliffs (`earth`)**: Sunlit 3-stop sky gradient shader (`shaders/coastal_sky.gdshader`), turquoise ocean, 3-layer scrolling parallax hill ridges, geometric coastal sea stacks, rotating white wind turbines, and buoyant $9.81\text{ m/s}^2$ flight with 100% hidden HUD.
   - **Chapter 2: Earth — Stratospheric Gale (`earth_gale`)**: Storm indigo/teal sky gradient, slanted rain-streak `GPUParticles3D`, wind-gust ribbons, opposing wind-shear layers, storm wing-tilt physics, and distant IASA facility silhouette.
-  - **3D Cutscenes — Window Slam & Suiting Up**: Smooth cubic `Tween.EASE_IN_OUT` 2D-to-3D transitions for the glass slam & slide, holographic wind-tunnel stabilization, sequential IASA harness assembly, curved-visor POV transition, and diegetic Living Physics HUD boot-up unlocking **Act II**.
+  - **3D Climax — IASA Aerospace Tower & 5-Beat Cutscene (`20.5s`)**: Dark-slate concrete & steel tower with angled struts, rooftop radar dish, glowing `"IASA"` sign, semi-transparent tinted glass (`alpha = 0.24`), and 2 color-separated flat-vector scientists. Choreographed across 5 beats: Gust Approach -> Glass Impact, Feather Smudge & Balcony Slide -> 3D Wireframe Trajectory Hologram Solve (red to emerald orbit) -> Workbench Suiting Up Montage -> Starry Visor Boot-Up & HUD Reveal unlocking **Act II**.
 
 - **Synthesized Procedural Audio (`autoload/audio_director.gd`)**
   - Self-contained `AudioStreamGenerator` synthesizer: soft filtered wing-whoosh flaps, airspeed-reactive wind rush, Chapter 2 storm rain ambience, comical glass thud + stick-slip squeak, pentatonic chimes, and a warm major-9th harmonic synth chord on visor boot-up.

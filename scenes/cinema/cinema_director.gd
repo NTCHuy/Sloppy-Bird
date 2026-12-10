@@ -38,7 +38,16 @@ var _is_holding_skip: bool = false
 var _shake_intensity: float = 0.0
 var _intro_anchor_x: float = 0.0
 var _facility_pos: Vector3 = Vector3.ZERO
-var _iasa_refs: Dictionary = {}
+var _iasa_tower: Node3D
+var _radar_dish_pivot: Node3D
+var _feather_smudge: Node3D
+var _smudge_feathers: Array[MeshInstance3D] = []
+var _console_keys: Array[MeshInstance3D] = []
+var _holo_orbit_imm: ImmediateMesh
+var _holo_probe: Node3D
+var _holo_ring_mat: StandardMaterial3D
+var _scientists: Array[Node3D] = []
+var _workbench_perch_local: Vector3 = Vector3(4.6, -0.82, -3.4)
 var _slam_start_pos: Vector3 = Vector3.ZERO
 var _cues_fired: Dictionary = {}
 var _blend_start_pos: Vector3 = Vector3.ZERO
@@ -300,46 +309,47 @@ func play_boss_defeat(boss_name: String, boss_pos: Vector3) -> void:
 	)
 
 
-func play_iasa_window_slam(facility_pos: Vector3, refs: Dictionary) -> void:
+func hide_iasa_facility() -> void:
+	if _iasa_tower and is_instance_valid(_iasa_tower):
+		_iasa_tower.visible = false
+
+
+func is_suiting_up_beat() -> bool:
+	return mode == Mode.IASA_WINDOW_SLAM and _elapsed >= 12.2
+
+
+func is_starry_visor_beat() -> bool:
+	return mode == Mode.IASA_WINDOW_SLAM and _elapsed >= 16.6
+
+
+func play_iasa_window_slam(facility_pos: Vector3, _refs: Dictionary = {}) -> void:
+	_ensure_iasa_tower()
 	_begin_camera_transition(0.85)
 	mode = Mode.IASA_WINDOW_SLAM
-	_kind_name = "iasa_window_slam"
+	_kind_name = "iasa_climax"
 	_elapsed = 0.0
-	_duration = 11.5
+	_duration = 20.5
 	_skippable = true
 	_skip_hold = 0.0
 	_facility_pos = facility_pos
-	_iasa_refs = refs
 	_cues_fired.clear()
+	if _iasa_tower:
+		_iasa_tower.global_position = facility_pos
+		_iasa_tower.visible = true
+	_reset_iasa_tower_state()
 	if bird:
 		bird.set_cinematic_mode(true)
 		bird.clear_cutscene_pose()
+		bird.apply_suit_state(GameState.SuitState.BARE)
 		_slam_start_pos = bird.global_position
 		_slam_start_pos.z = 0.0
 	cutscene_started.emit(_kind_name, "", "", true)
 
 
-func play_iasa_suiting_up(facility_pos: Vector3, refs: Dictionary) -> void:
-	_begin_camera_transition(0.95)
-	AudioDirector.set_rain_intensity(0.0)
-	AudioDirector.set_wind_override(0.18)
-	mode = Mode.IASA_SUITING_UP
-	_kind_name = "iasa_suiting_up"
-	_elapsed = 0.0
-	_duration = 7.4
-	_skippable = true
-	_skip_hold = 0.0
-	_facility_pos = facility_pos
-	_iasa_refs = refs
-	_cues_fired.clear()
-	if bird:
-		bird.set_cinematic_mode(true)
-		bird.clear_cutscene_pose()
-		bird.set_iasa_piece_visibility(false, false, false)
-		var perch_local: Vector3 = refs.get("perch_local", Vector3(4.2, -0.78, -3.8))
-		bird.global_position = facility_pos + perch_local
-		bird.rotation = Vector3.ZERO
-	cutscene_started.emit(_kind_name, "", "", true)
+func play_iasa_suiting_up(facility_pos: Vector3, _refs: Dictionary = {}) -> void:
+	# Kept as compatibility wrapper; Beat 4+5 are now seamlessly part of the 5-beat climax.
+	play_iasa_window_slam(facility_pos)
+	_elapsed = 12.5
 
 
 func _process(delta: float) -> void:
@@ -379,7 +389,7 @@ func _process(delta: float) -> void:
 		Mode.IASA_WINDOW_SLAM:
 			_process_iasa_window_slam(delta)
 		Mode.IASA_SUITING_UP:
-			_process_iasa_suiting_up()
+			_process_iasa_window_slam(delta)
 
 
 func _process_title_orbit() -> void:
@@ -546,181 +556,211 @@ func _apply_look_with_shake(target: Vector3) -> void:
 
 
 func _process_iasa_window_slam(delta: float) -> void:
+	## 5-Beat Paced Act I Climax (~20.5 seconds):
+	## Beat 1 (0.0-3.5s): The Gust & Approach
+	## Beat 2 (3.5-7.5s): The Glass Impact & Slide (thud, feather smudge, balcony shake-off)
+	## Beat 3 (7.5-12.5s): The Hologram Solve (3 pecks -> red unstable curve locks emerald orbit)
+	## Beat 4 (12.5-17.0s): Suiting Up Montage on lab workbench
+	## Beat 5 (17.0-20.5s): Visor Boot-Up & HUD Reveal toward starry sky
 	var t := _elapsed
-	var glass_pos := _facility_pos + Vector3(-0.35, 1.35, 0.0)
-	var ledge_pos := _facility_pos + Vector3(-0.85, -1.52, 0.0)
-	var console_pos := _facility_pos + Vector3(-0.92, -1.25, 0.0)
+	var glass_pos := _facility_pos + Vector3(-0.34, 1.25, 0.0)
+	var ledge_pos := _facility_pos + Vector3(-0.98, -1.56, 0.0)
+	var console_pos := _facility_pos + Vector3(-0.95, -1.25, 0.0)
+	var perch_pos := _facility_pos + _workbench_perch_local
 
-	# Animate holographic wind-tunnel rings & entry probe continuously
-	var holo_rings: Array = _iasa_refs.get("holo_rings", [])
-	for i in range(holo_rings.size()):
-		var hr: MeshInstance3D = holo_rings[i]
-		if is_instance_valid(hr):
-			var lx := fmod(-1.5 + float(i) * 1.0 + t * 2.4, 4.0) - 2.0
-			hr.position.x = lx
-			hr.rotation.x += delta * 1.8
+	# Gently rotate rooftop radar dish throughout the sequence
+	if is_instance_valid(_radar_dish_pivot):
+		_radar_dish_pivot.rotation.y = sin(t * 0.7) * 0.55
 
+	# Compute wireframe trajectory hologram instability (1.0 red -> 0.0 locked emerald orbit)
 	var stall_factor := 1.0
-	if t >= 8.6:
+	if t >= 10.95:
 		stall_factor = 0.0
-	elif t >= 7.2:
-		stall_factor = 0.30
-	elif t >= 5.8:
-		stall_factor = 0.65
+	elif t >= 9.85:
+		stall_factor = 0.25
+	elif t >= 8.75:
+		stall_factor = 0.60
+	_update_holo_wireframe(t, stall_factor)
+	if is_instance_valid(_holo_probe):
+		_holo_probe.rotation.z = lerpf(_holo_probe.rotation.z, sin(t * 8.5) * 0.62 * stall_factor, clampf(delta * 10.0, 0.0, 1.0))
+		_holo_probe.rotation.x = lerpf(_holo_probe.rotation.x, cos(t * 6.8) * 0.38 * stall_factor, clampf(delta * 10.0, 0.0, 1.0))
 
-	var probe := _iasa_refs.get("holo_probe") as Node3D
-	if is_instance_valid(probe):
-		probe.rotation.z = lerpf(probe.rotation.z, sin(t * 9.0) * 0.65 * stall_factor, clampf(delta * 10.0, 0.0, 1.0))
-		probe.rotation.x = lerpf(probe.rotation.x, cos(t * 7.2) * 0.42 * stall_factor, clampf(delta * 10.0, 0.0, 1.0))
+	# --- BEAT 1 (0.0 - 3.5s): The Gust & Approach ---
+	if t < 3.5:
+		var k := _ease_in_out_cubic(t / 3.5)
+		var approach_pt := _facility_pos + Vector3(-3.8, 1.6, 0.0)
+		if t < 2.5:
+			var ak := _ease_in_out_cubic(t / 2.5)
+			bird.global_position = _slam_start_pos.lerp(approach_pt, ak) + Vector3(0.0, sin(t * 4.2) * 0.32, 0.0)
+			bird.rotation = Vector3(sin(t * 9.0) * 0.24, 0.0, lerpf(0.10, -0.20, ak))
+		else:
+			var gk := pow(_ease_in_out_cubic((t - 2.5) / 1.0), 1.35)
+			bird.global_position = approach_pt.lerp(glass_pos, gk)
+			bird.rotation = Vector3(sin(t * 14.0) * 0.26, 0.0, lerpf(-0.20, -0.34, gk))
 
-	var engs: Array = _iasa_refs.get("engineers", [])
+		# Rear 3D chase camera behind Sloppy Bird showing the illuminated IASA tower ahead
+		var cam_behind := bird.global_position + Vector3(-5.2, 1.4, 4.8)
+		var cam_target := bird.global_position.lerp(_facility_pos + Vector3(1.2, 0.6, -0.5), 0.35 + 0.45 * k)
+		_apply_camera_pose(cam_behind, cam_target, lerpf(GAMEPLAY_FOV, 52.0, k))
+		_animate_scientists_worried(t, delta)
 
-	if t < 1.85:
-		# 0.0 - 1.85s: Gust whips Sloppy Bird toward the panoramic glass wall
-		var k := pow(_ease_in_out_cubic(t / 1.85), 1.25)
-		bird.global_position = _slam_start_pos.lerp(glass_pos, k)
-		bird.rotation = Vector3(sin(t * 14.0) * 0.28, 0.0, lerpf(0.15, -0.35, k))
-		var cam_start := _slam_start_pos + GAMEPLAY_CAM_OFFSET
-		var cam_3d := _facility_pos + Vector3(-5.8, 1.8, 8.6)
-		var ck0 := _ease_in_out_cubic(t / 1.85)
-		_apply_camera_pose(
-			cam_start.lerp(cam_3d, ck0),
-			bird.global_position.lerp(_facility_pos + Vector3(1.2, 0.2, -0.4), 0.5),
-			lerpf(GAMEPLAY_FOV, 50.0, ck0)
-		)
-	elif t < 4.5:
-		# 1.85 - 4.5s: Comedic THUD against the glass, then slow slide down to the observation ledge
+	# --- BEAT 2 (3.5 - 7.5s): The Glass Impact & Slide ---
+	elif t < 7.5:
 		if not _cues_fired.has("thud"):
 			_cues_fired["thud"] = true
 			AudioDirector.play_window_thud()
 			trigger_shake(0.28)
-		if t > 2.35 and not _cues_fired.has("slide"):
+			if is_instance_valid(_feather_smudge):
+				_feather_smudge.visible = true
+		if t >= 4.35 and not _cues_fired.has("slide"):
 			_cues_fired["slide"] = true
 			AudioDirector.play_glass_slide()
 
-		if t < 2.25:
+		if t < 4.3:
 			bird.global_position = glass_pos
 			bird.rotation = Vector3.ZERO
 			bird.set_cutscene_pose(1.0, 0.0, 1.35)
-		elif t < 3.9:
-			var sk := _smoothstep((t - 2.25) / 1.65)
+		elif t < 6.4:
+			var sk := _ease_in_out_cubic((t - 4.3) / 2.1)
 			bird.global_position = glass_pos.lerp(ledge_pos, sk)
-			bird.set_cutscene_pose(lerpf(1.0, 0.25, sk), 0.0, lerpf(1.35, 0.55, sk))
+			bird.rotation = Vector3.ZERO
+			bird.set_cutscene_pose(lerpf(1.0, 0.15, sk), 0.0, lerpf(1.35, 0.45, sk))
+			# Tiny cartoon smudge feathers drift gently down
+			for fi in range(_smudge_feathers.size()):
+				var sf := _smudge_feathers[fi]
+				if is_instance_valid(sf):
+					sf.position.y -= delta * (0.45 + float(fi) * 0.15)
+					sf.rotation.z += delta * 2.4
 		else:
-			var pop_k := _smoothstep((t - 3.9) / 0.6)
-			bird.global_position = ledge_pos.lerp(console_pos, pop_k) + Vector3(0.0, sin(pop_k * PI) * 0.45, 0.0)
+			# Bird pops upright on balcony ledge & shakes its head briskly
+			var shake_t := (t - 6.4) / 1.1
+			bird.global_position = ledge_pos
 			bird.set_cutscene_pose(0.0, 0.0, -1.0)
+			bird.rotation = Vector3(0.0, sin(shake_t * PI * 4.0) * 0.42 * (1.0 - shake_t), 0.0)
 
-		# Startled engineers hop back inside the lab
-		for i in range(engs.size()):
-			var e: Node3D = engs[i]
-			if is_instance_valid(e):
-				var hop := sin(clampf((t - 1.85) / 0.55, 0.0, 1.0) * PI) * 0.35
-				e.position.y = -2.15 + hop
+		# Scientists jump back with arms raised in shock!
+		var shock := sin(clampf((t - 3.5) / 0.65, 0.0, 1.0) * PI) * 0.32
+		_animate_scientists_shock(shock, delta)
 
-		var cam_3d := _facility_pos + Vector3(-5.8, 1.8, 8.6)
-		var cam_close := _facility_pos + Vector3(-3.2, -0.2, 5.4)
-		var ck := _ease_in_out_cubic((t - 1.85) / 2.65)
+		# Angled side close-up of the tinted glass wall & warm lab inside
+		var cam_side := _facility_pos + Vector3(-3.4, 0.45, 5.1)
+		var cam_ledge := _facility_pos + Vector3(-3.0, -0.55, 4.3)
+		var ck := _ease_in_out_cubic((t - 3.5) / 4.0)
 		_apply_camera_pose(
-			cam_3d.lerp(cam_close, ck),
-			bird.global_position.lerp(_facility_pos + Vector3(1.6, 0.0, -0.4), ck * 0.65),
-			lerpf(50.0, 44.0, ck)
+			cam_side.lerp(cam_ledge, ck),
+			glass_pos.lerp(_facility_pos + Vector3(1.4, -0.3, -0.6), ck * 0.55),
+			lerpf(46.0, 42.0, ck)
 		)
-	else:
-		# 4.5 - 11.5s: Over-the-shoulder look past console into holographic wind tunnel; 3 pitch pecks!
-		var peck := 0.0
-		var peck_times := [5.8, 7.2, 8.6]
-		var keys: Array = _iasa_refs.get("console_keys", [])
-		for i in range(peck_times.size()):
-			var pt: float = peck_times[i]
-			if t >= pt and t < pt + 0.38:
-				peck = sin(((t - pt) / 0.38) * PI)
-			if t >= pt + 0.14 and not _cues_fired.has("peck_%d" % i):
-				_cues_fired["peck_%d" % i] = true
-				AudioDirector.play_console_peck(i)
-				if i < keys.size() and is_instance_valid(keys[i]):
-					var km := keys[i].material_override as StandardMaterial3D
-					if km:
-						km.albedo_color = Color(0.35, 0.96, 1.0)
 
-		if t >= 9.0 and not _cues_fired.has("holo_ok"):
+	# --- BEAT 3 (7.5 - 12.5s): The Hologram Solve ---
+	elif t < 12.5:
+		if t < 8.1:
+			var hk := _ease_in_out_cubic((t - 7.5) / 0.6)
+			bird.global_position = ledge_pos.lerp(console_pos, hk) + Vector3(0.0, sin(hk * PI) * 0.42, 0.0)
+			bird.rotation = Vector3.ZERO
+			bird.set_cutscene_pose(0.0, 0.0, 0.0)
+		else:
+			bird.global_position = console_pos
+			bird.rotation = Vector3.ZERO
+			var peck := 0.0
+			var peck_times := [8.6, 9.7, 10.8]
+			for i in range(peck_times.size()):
+				var pt: float = peck_times[i]
+				if t >= pt and t < pt + 0.36:
+					peck = sin(((t - pt) / 0.36) * PI)
+				if t >= pt + 0.14 and not _cues_fired.has("peck_%d" % i):
+					_cues_fired["peck_%d" % i] = true
+					AudioDirector.play_console_peck(i)
+					if i < _console_keys.size() and is_instance_valid(_console_keys[i]):
+						var km := _console_keys[i].material_override as StandardMaterial3D
+						if km:
+							km.albedo_color = Color(0.28, 0.96, 0.72)
+			bird.set_cutscene_pose(0.0, peck, 0.0)
+
+		if t >= 11.0 and not _cues_fired.has("holo_ok"):
 			_cues_fired["holo_ok"] = true
 			AudioDirector.play_hologram_stabilized()
-			var status_ring := _iasa_refs.get("holo_status_ring") as MeshInstance3D
-			if is_instance_valid(status_ring) and status_ring.material_override is StandardMaterial3D:
-				(status_ring.material_override as StandardMaterial3D).albedo_color = Color(0.28, 0.96, 0.72, 0.92)
 
-		if t >= 9.0:
-			# Engineers raise arms in awe!
-			for e in engs:
-				if is_instance_valid(e):
-					var arms: Array = e.get_meta("arms", [])
-					for a in arms:
-						if is_instance_valid(a):
-							a.rotation.z = lerpf(a.rotation.z, 2.65, clampf(delta * 6.0, 0.0, 1.0))
+		if t < 11.0:
+			_animate_scientists_worried(t, delta)
+		else:
+			_animate_scientists_amazed(t, delta)
 
-		bird.global_position = console_pos
-		bird.set_cutscene_pose(0.0, peck, 0.0)
-
-		var cam_close := _facility_pos + Vector3(-3.2, -0.2, 5.4)
-		var cam_ots := _facility_pos + Vector3(-2.6, -0.35, 3.2)
-		var ok := _ease_in_out_cubic(clampf((t - 4.5) / 1.4, 0.0, 1.0))
-		var holo_target := _facility_pos + Vector3(2.8, 0.25, -0.4)
+		# Camera pushes smoothly through the tinted glass into the warm lab hologram view
+		var cam_ext := _facility_pos + Vector3(-2.6, -0.35, 3.8)
+		var cam_lab := _facility_pos + Vector3(0.85, -0.15, 3.3)
+		var push_k := _ease_in_out_cubic(clampf((t - 7.5) / 2.2, 0.0, 1.0))
+		var holo_focus := _facility_pos + Vector3(2.8, -0.15, -0.6)
 		_apply_camera_pose(
-			cam_close.lerp(cam_ots, ok),
-			(bird.global_position + Vector3(0.6, 0.1, 0.0)).lerp(holo_target, ok),
-			lerpf(44.0, 48.0, ok)
+			cam_ext.lerp(cam_lab, push_k),
+			(console_pos + Vector3(1.2, 0.2, 0.0)).lerp(holo_focus, push_k),
+			lerpf(44.0, 48.0, push_k)
 		)
 
-	if t >= _duration:
-		_finish_current_cutscene()
+	# --- BEAT 4 (12.5 - 17.0s): Suiting Up Montage ---
+	elif t < 17.0:
+		if not _cues_fired.has("quiet_bay"):
+			_cues_fired["quiet_bay"] = true
+			AudioDirector.set_rain_intensity(0.0)
+			AudioDirector.set_wind_override(0.14)
+			if is_instance_valid(_feather_smudge):
+				_feather_smudge.visible = false
 
+		bird.global_position = perch_pos
+		bird.rotation = Vector3.ZERO
+		bird.set_cutscene_pose(0.0, 0.0, 0.0)
 
-func _process_iasa_suiting_up() -> void:
-	var t := _elapsed
-	var perch_local: Vector3 = _iasa_refs.get("perch_local", Vector3(4.2, -0.78, -3.8))
-	var perch_pos := _facility_pos + perch_local
-	bird.global_position = perch_pos
+		var has_poncho := t >= 13.4
+		var has_pack := t >= 14.6
+		var has_visor := t >= 15.8
+		bird.set_iasa_piece_visibility(has_poncho, has_pack, has_visor)
 
-	# Sequential diegetic assembly
-	var has_poncho := t >= 1.0
-	var has_pack := t >= 2.2
-	var has_visor := t >= 3.4
-	bird.set_iasa_piece_visibility(has_poncho, has_pack, has_visor)
+		if has_poncho and not _cues_fired.has("eq_0"):
+			_cues_fired["eq_0"] = true
+			AudioDirector.play_suit_equip_click(0)
+		if has_pack and not _cues_fired.has("eq_1"):
+			_cues_fired["eq_1"] = true
+			AudioDirector.play_suit_equip_click(1)
+		if has_visor and not _cues_fired.has("eq_2"):
+			_cues_fired["eq_2"] = true
+			AudioDirector.play_suit_equip_click(2)
+			GameState.set_suit_state(GameState.SuitState.IASA_SUITED)
 
-	if has_poncho and not _cues_fired.has("eq_0"):
-		_cues_fired["eq_0"] = true
-		AudioDirector.play_suit_equip_click(0)
-	if has_pack and not _cues_fired.has("eq_1"):
-		_cues_fired["eq_1"] = true
-		AudioDirector.play_suit_equip_click(1)
-	if has_visor and not _cues_fired.has("eq_2"):
-		_cues_fired["eq_2"] = true
-		AudioDirector.play_suit_equip_click(2)
-		GameState.set_suit_state(GameState.SuitState.IASA_SUITED)
+		# Position Lead Scientist beside workbench fitting the harness
+		if _scientists.size() >= 1 and is_instance_valid(_scientists[0]):
+			var lead := _scientists[0]
+			lead.position = Vector3(3.75, -2.15, -2.95)
+			lead.rotation.y = -2.2
+			var arms: Array = lead.get_meta("arms", [])
+			for a in arms:
+				if is_instance_valid(a):
+					a.rotation.z = lerpf(a.rotation.z, 1.15 + sin(t * 4.0) * 0.12, clampf(delta * 8.0, 0.0, 1.0))
 
-	if t < 4.3:
-		# Smooth hero orbit around Sloppy Bird on the warm assembly perch
-		var k_orb := _ease_in_out_cubic(t / 4.3)
-		var ang := lerpf(0.9, -0.35, k_orb)
-		var dist := lerpf(3.4, 2.3, k_orb)
+		var orb_k := _ease_in_out_cubic((t - 12.5) / 4.5)
+		var ang := lerpf(1.15, 0.25, orb_k)
+		var dist := lerpf(2.8, 2.15, orb_k)
 		_apply_camera_pose(
-			perch_pos + Vector3(cos(ang) * dist, 0.45, sin(ang) * dist),
-			perch_pos + Vector3(0.15, 0.18, 0.0),
-			44.0
+			perch_pos + Vector3(cos(ang) * dist, 0.42, sin(ang) * dist),
+			perch_pos + Vector3(0.05, 0.16, 0.0),
+			42.0
 		)
+
+	# --- BEAT 5 (17.0 - 20.5s): Visor Boot-Up & HUD Reveal ---
 	else:
-		# First-person POV transition behind the curved flight visor + Living Physics HUD Boot-Up!
-		var pov_k := _ease_in_out_cubic((t - 4.3) / 1.1)
-		var orbit_end := perch_pos + Vector3(cos(-0.35) * 2.3, 0.45, sin(-0.35) * 2.3)
-		var visor_pov := perch_pos + Vector3(0.45, 0.28, 0.0)
+		bird.global_position = perch_pos
+		bird.rotation = Vector3.ZERO
+		bird.apply_suit_state(GameState.SuitState.IASA_SUITED)
+
+		var pov_k := _ease_in_out_cubic(clampf((t - 17.0) / 1.4, 0.0, 1.0))
+		var start_cam := perch_pos + Vector3(cos(0.25) * 2.15, 0.42, sin(0.25) * 2.15)
+		var behind_bird := perch_pos + Vector3(-1.35, 0.58, 0.45)
 		_apply_camera_pose(
-			orbit_end.lerp(visor_pov, pov_k),
-			perch_pos + Vector3(8.0, 1.2, 0.0),
-			lerpf(44.0, 62.0, pov_k)
+			start_cam.lerp(behind_bird, pov_k),
+			(perch_pos + Vector3(0.2, 0.2, 0.0)).lerp(perch_pos + Vector3(7.0, 2.4, 2.5), pov_k),
+			lerpf(42.0, 58.0, pov_k)
 		)
 
-		if t >= 4.9 and not _cues_fired.has("visor_boot"):
+		if t >= 17.6 and not _cues_fired.has("visor_boot"):
 			_cues_fired["visor_boot"] = true
 			AudioDirector.play_visor_boot_chime()
 			visor_hud_boot_triggered.emit()
@@ -739,14 +779,539 @@ func _finish_current_cutscene() -> void:
 		bird.clear_cutscene_pose()
 		bird.set_reentry_burn(0.0)
 		bird.set_orbital_boost(false)
-		if finished_kind == "iasa_suiting_up":
+		if finished_kind in ["iasa_climax", "iasa_suiting_up"]:
 			bird.apply_suit_state(GameState.SuitState.IASA_SUITED)
+			if is_instance_valid(_feather_smudge):
+				_feather_smudge.visible = false
 			if not _cues_fired.has("visor_boot"):
 				_cues_fired["visor_boot"] = true
 				AudioDirector.play_visor_boot_chime()
 				visor_hud_boot_triggered.emit()
 	AudioDirector.set_reentry_intensity(0.0)
 	cutscene_finished.emit(finished_kind)
+
+
+func _ensure_iasa_tower() -> void:
+	if _iasa_tower and is_instance_valid(_iasa_tower):
+		return
+	var host := get_parent() if get_parent() else self
+	_iasa_tower = Node3D.new()
+	_iasa_tower.name = "IASAAerospaceTower"
+	_iasa_tower.visible = false
+	host.add_child(_iasa_tower)
+
+	var mat_cliff := _make_toon_mat(Color(0.14, 0.20, 0.30), 0.25, 0.06)
+	var mat_slate := _make_toon_mat(Color(0.18, 0.24, 0.35), 0.30, 0.08)
+	var mat_steel := _make_toon_mat(Color(0.28, 0.36, 0.48), 0.40, 0.10)
+	var mat_floor := _make_toon_mat(Color(0.14, 0.18, 0.28), 0.20, 0.06)
+	var mat_gold := _make_toon_mat(Color(0.96, 0.76, 0.26), 0.45, 0.22)
+	var mat_cyan := _make_unshaded_mat(Color(0.30, 0.90, 1.0))
+
+	# 1. Coastal Basalt Promontory extending down into the ocean
+	var cliff := MeshInstance3D.new()
+	var cbox := BoxMesh.new()
+	cbox.size = Vector3(12.0, 4.4, 9.8)
+	cliff.mesh = cbox
+	cliff.position = Vector3(3.4, -4.4, -2.0)
+	cliff.material_override = mat_cliff
+	_iasa_tower.add_child(cliff)
+
+	# 2. Exterior Balcony Ledge, Railings & Outdoor Terminal Pad
+	var balcony := MeshInstance3D.new()
+	var bdeck := BoxMesh.new()
+	bdeck.size = Vector3(2.4, 0.28, 4.2)
+	balcony.mesh = bdeck
+	balcony.position = Vector3(-1.1, -2.1, 0.0)
+	balcony.material_override = mat_steel
+	_iasa_tower.add_child(balcony)
+
+	for rz in [-1.85, 1.85]:
+		var rail := MeshInstance3D.new()
+		var rbox := BoxMesh.new()
+		rbox.size = Vector3(2.2, 0.08, 0.08)
+		rail.mesh = rbox
+		rail.position = Vector3(-1.1, -1.45, rz)
+		rail.material_override = mat_steel
+		_iasa_tower.add_child(rail)
+
+	var terminal := MeshInstance3D.new()
+	var tped := BoxMesh.new()
+	tped.size = Vector3(0.68, 0.62, 1.2)
+	terminal.mesh = tped
+	terminal.position = Vector3(-0.68, -1.66, 0.0)
+	terminal.material_override = mat_slate
+	_iasa_tower.add_child(terminal)
+
+	_console_keys.clear()
+	for i in range(3):
+		var key := MeshInstance3D.new()
+		var kbox := BoxMesh.new()
+		kbox.size = Vector3(0.18, 0.08, 0.24)
+		key.mesh = kbox
+		key.position = Vector3(-0.70, -1.32, -0.32 + float(i) * 0.32)
+		key.material_override = _make_unshaded_mat(Color(1.0, 0.36, 0.36))
+		_iasa_tower.add_child(key)
+		_console_keys.append(key)
+
+	# 3. Dark-Slate Concrete & Steel Aerospace Tower Shell + Angled Support Struts
+	var lab_floor := MeshInstance3D.new()
+	var lfbox := BoxMesh.new()
+	lfbox.size = Vector3(8.4, 0.32, 8.4)
+	lab_floor.mesh = lfbox
+	lab_floor.position = Vector3(4.2, -2.16, -2.0)
+	lab_floor.material_override = mat_floor
+	_iasa_tower.add_child(lab_floor)
+
+	var back_wall := MeshInstance3D.new()
+	var bwbox := BoxMesh.new()
+	bwbox.size = Vector3(8.4, 6.4, 0.45)
+	back_wall.mesh = bwbox
+	back_wall.position = Vector3(4.2, 1.0, -6.0)
+	back_wall.material_override = mat_slate
+	_iasa_tower.add_child(back_wall)
+
+	var right_wall := MeshInstance3D.new()
+	var rwbox := BoxMesh.new()
+	rwbox.size = Vector3(0.45, 6.4, 8.4)
+	right_wall.mesh = rwbox
+	right_wall.position = Vector3(8.2, 1.0, -2.0)
+	right_wall.material_override = mat_slate
+	_iasa_tower.add_child(right_wall)
+
+	var roof := MeshInstance3D.new()
+	var rbox := BoxMesh.new()
+	rbox.size = Vector3(10.2, 0.56, 9.2)
+	roof.mesh = rbox
+	roof.position = Vector3(4.1, 4.3, -2.0)
+	roof.rotation.z = -0.04
+	roof.material_override = mat_slate
+	_iasa_tower.add_child(roof)
+
+	# Angled Dark-Steel Support Struts flanking the panoramic window
+	for sz in [-4.8, 1.8]:
+		var strut := MeshInstance3D.new()
+		var sbox := BoxMesh.new()
+		sbox.size = Vector3(0.28, 6.6, 0.28)
+		strut.mesh = sbox
+		strut.position = Vector3(-0.35, 0.85, sz)
+		strut.rotation.z = 0.22
+		strut.material_override = mat_steel
+		_iasa_tower.add_child(strut)
+
+	# Rooftop Radar Dish + Aviation Beacon
+	_radar_dish_pivot = Node3D.new()
+	_radar_dish_pivot.position = Vector3(3.8, 4.7, -2.0)
+	_iasa_tower.add_child(_radar_dish_pivot)
+	var mast := MeshInstance3D.new()
+	var mcyl := CylinderMesh.new()
+	mcyl.top_radius = 0.14
+	mcyl.bottom_radius = 0.24
+	mcyl.height = 1.4
+	mast.mesh = mcyl
+	mast.position = Vector3(0.0, 0.7, 0.0)
+	mast.material_override = mat_steel
+	_radar_dish_pivot.add_child(mast)
+	var dish := MeshInstance3D.new()
+	var dcyl := CylinderMesh.new()
+	dcyl.top_radius = 1.05
+	dcyl.bottom_radius = 0.16
+	dcyl.height = 0.45
+	dcyl.radial_segments = 14
+	dish.mesh = dcyl
+	dish.position = Vector3(-0.2, 1.55, 0.0)
+	dish.rotation.z = 0.92
+	dish.material_override = _make_toon_mat(Color(0.78, 0.84, 0.92), 0.35, 0.10)
+	_radar_dish_pivot.add_child(dish)
+
+	# Crisp Glowing "IASA" Sign Plate above Observation Bay
+	var sign_plate := MeshInstance3D.new()
+	var spbox := BoxMesh.new()
+	spbox.size = Vector3(0.32, 0.95, 3.2)
+	sign_plate.mesh = spbox
+	sign_plate.position = Vector3(-0.48, 3.95, -0.8)
+	sign_plate.material_override = mat_slate
+	_iasa_tower.add_child(sign_plate)
+
+	var iasa_lbl := Label3D.new()
+	iasa_lbl.text = "IASA"
+	iasa_lbl.font_size = 96
+	iasa_lbl.pixel_size = 0.009
+	iasa_lbl.modulate = Color(1.0, 0.86, 0.36)
+	iasa_lbl.outline_modulate = Color(0.06, 0.12, 0.22)
+	iasa_lbl.outline_size = 10
+	iasa_lbl.shaded = false
+	iasa_lbl.double_sided = true
+	iasa_lbl.rotation.y = -PI * 0.5
+	iasa_lbl.position = Vector3(-0.66, 3.95, -0.8)
+	_iasa_tower.add_child(iasa_lbl)
+
+	# 4. Semi-Transparent Tinted Panoramic Glass Wall + Diagonal Reflection Streaks
+	var glass := MeshInstance3D.new()
+	var gbox := BoxMesh.new()
+	gbox.size = Vector3(0.06, 5.8, 7.2)
+	glass.mesh = gbox
+	glass.position = Vector3(0.0, 0.85, -1.6)
+	var gmat := StandardMaterial3D.new()
+	gmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	gmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	gmat.albedo_color = Color(0.28, 0.72, 0.88, 0.24)
+	glass.material_override = gmat
+	_iasa_tower.add_child(glass)
+
+	var streak_mat := _make_unshaded_mat(Color(0.84, 0.96, 1.0, 0.14))
+	streak_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	for sz in [-3.2, -1.2, 0.8]:
+		var streak := MeshInstance3D.new()
+		var stbox := BoxMesh.new()
+		stbox.size = Vector3(0.07, 4.6, 0.28)
+		streak.mesh = stbox
+		streak.position = Vector3(-0.02, 0.95, sz)
+		streak.rotation.x = 0.48
+		streak.material_override = streak_mat
+		_iasa_tower.add_child(streak)
+
+	# Cartoon Feather-Print Smudge (appears on Beat 2 glass impact)
+	_feather_smudge = Node3D.new()
+	_feather_smudge.position = Vector3(-0.05, 1.25, 0.0)
+	_feather_smudge.visible = false
+	_iasa_tower.add_child(_feather_smudge)
+	var sm_mat := _make_unshaded_mat(Color(0.98, 0.96, 0.88, 0.58))
+	var sm_body := MeshInstance3D.new()
+	var sms := SphereMesh.new()
+	sms.radius = 0.34
+	sms.height = 0.68
+	sm_body.mesh = sms
+	sm_body.scale = Vector3(0.12, 1.0, 1.15)
+	sm_body.material_override = sm_mat
+	_feather_smudge.add_child(sm_body)
+	_smudge_feathers.clear()
+	for fi in range(2):
+		var ff := MeshInstance3D.new()
+		var fbox := BoxMesh.new()
+		fbox.size = Vector3(0.05, 0.16, 0.08)
+		ff.mesh = fbox
+		ff.position = Vector3(-0.04, -0.2 + float(fi) * 0.18, 0.22 if fi == 0 else -0.22)
+		ff.material_override = sm_mat
+		_feather_smudge.add_child(ff)
+		_smudge_feathers.append(ff)
+
+	# 5. Warm Illuminated Lab Interior (Ceiling Lights + OmniLight3D + Desk + Wireframe Hologram)
+	var lab_light := OmniLight3D.new()
+	lab_light.light_color = Color(1.0, 0.88, 0.66)
+	lab_light.light_energy = 2.4
+	lab_light.omni_range = 13.0
+	lab_light.position = Vector3(3.6, 2.8, -1.8)
+	_iasa_tower.add_child(lab_light)
+
+	var ceil_mat := _make_unshaded_mat(Color(1.0, 0.91, 0.72))
+	for cx in [1.8, 4.2]:
+		var clight := MeshInstance3D.new()
+		var cbox_l := BoxMesh.new()
+		cbox_l.size = Vector3(1.2, 0.12, 3.6)
+		clight.mesh = cbox_l
+		clight.position = Vector3(cx, 3.85, -1.8)
+		clight.material_override = ceil_mat
+		_iasa_tower.add_child(clight)
+
+	var desk := MeshInstance3D.new()
+	var dbox := BoxMesh.new()
+	dbox.size = Vector3(1.4, 0.85, 2.6)
+	desk.mesh = dbox
+	desk.position = Vector3(2.8, -1.58, -0.8)
+	desk.material_override = mat_steel
+	_iasa_tower.add_child(desk)
+
+	# 3D Wireframe Trajectory Hologram over Control Desk
+	var holo_root := Node3D.new()
+	holo_root.position = Vector3(2.8, -0.15, -0.8)
+	_iasa_tower.add_child(holo_root)
+
+	_holo_ring_mat = _make_unshaded_mat(Color(1.0, 0.28, 0.34, 0.82))
+	_holo_orbit_imm = ImmediateMesh.new()
+	var holo_curve_inst := MeshInstance3D.new()
+	holo_curve_inst.mesh = _holo_orbit_imm
+	holo_curve_inst.material_override = _holo_ring_mat
+	holo_root.add_child(holo_curve_inst)
+
+	_holo_probe = Node3D.new()
+	holo_root.add_child(_holo_probe)
+	var pbody := MeshInstance3D.new()
+	var pcyl := CylinderMesh.new()
+	pcyl.top_radius = 0.04
+	pcyl.bottom_radius = 0.26
+	pcyl.height = 0.78
+	pcyl.radial_segments = 10
+	pbody.mesh = pcyl
+	pbody.rotation.z = -PI * 0.5
+	pbody.material_override = mat_cyan
+	_holo_probe.add_child(pbody)
+
+	# 6. Warm Lab Workbench & Pilot Perch (Beat 4 Suiting Up)
+	var bench := MeshInstance3D.new()
+	var wbox := BoxMesh.new()
+	wbox.size = Vector3(1.5, 0.86, 2.2)
+	bench.mesh = wbox
+	bench.position = Vector3(4.6, -1.58, -3.4)
+	bench.material_override = mat_steel
+	_iasa_tower.add_child(bench)
+
+	var perch := MeshInstance3D.new()
+	var perch_cyl := CylinderMesh.new()
+	perch_cyl.top_radius = 0.42
+	perch_cyl.bottom_radius = 0.50
+	perch_cyl.height = 0.34
+	perch.mesh = perch_cyl
+	perch.position = Vector3(4.6, -0.98, -3.4)
+	perch.material_override = mat_gold
+	_iasa_tower.add_child(perch)
+
+	var bench_light := OmniLight3D.new()
+	bench_light.light_color = Color(1.0, 0.88, 0.68)
+	bench_light.light_energy = 2.0
+	bench_light.omni_range = 6.5
+	bench_light.position = Vector3(4.6, 1.4, -3.4)
+	_iasa_tower.add_child(bench_light)
+
+	# 7. Two Expressive Flat-Vector Human Scientists (Zero Pure-White Blobs)
+	_scientists.clear()
+	_scientists.append(_make_flat_vector_scientist(
+		Color(0.91, 0.72, 0.58), # Warm peach skin
+		Color(0.14, 0.17, 0.24), # Dark hair
+		Color(0.77, 0.83, 0.89), # Light-gray/blue lab coat
+		Color(0.14, 0.44, 0.52), # Teal inner shirt
+		true, false
+	))
+	_scientists.append(_make_flat_vector_scientist(
+		Color(0.62, 0.41, 0.28), # Warm brown skin
+		Color(0.12, 0.14, 0.20), # Dark hair
+		Color(0.71, 0.78, 0.87), # Cool blue-gray lab coat
+		Color(0.79, 0.48, 0.17), # Amber inner shirt
+		false, true
+	))
+	for sc in _scientists:
+		_iasa_tower.add_child(sc)
+	_reset_iasa_tower_state()
+
+
+func _reset_iasa_tower_state() -> void:
+	if is_instance_valid(_feather_smudge):
+		_feather_smudge.visible = false
+	for fi in range(_smudge_feathers.size()):
+		if is_instance_valid(_smudge_feathers[fi]):
+			_smudge_feathers[fi].position.y = -0.2 + float(fi) * 0.18
+	for k in _console_keys:
+		if is_instance_valid(k) and k.material_override is StandardMaterial3D:
+			(k.material_override as StandardMaterial3D).albedo_color = Color(1.0, 0.36, 0.36)
+	if _scientists.size() >= 2:
+		if is_instance_valid(_scientists[0]):
+			_scientists[0].position = Vector3(1.9, -2.15, -0.35)
+			_scientists[0].rotation.y = 0.35
+		if is_instance_valid(_scientists[1]):
+			_scientists[1].position = Vector3(3.65, -2.15, -1.65)
+			_scientists[1].rotation.y = -0.65
+
+
+func _update_holo_wireframe(t: float, stall_factor: float) -> void:
+	if _holo_orbit_imm == null:
+		return
+	if is_instance_valid(_holo_ring_mat):
+		var col := Color(0.18, 0.96, 0.60, 0.92) if stall_factor < 0.05 else Color(1.0, 0.26, 0.32, 0.86).lerp(Color(1.0, 0.76, 0.26, 0.86), 1.0 - stall_factor)
+		_holo_ring_mat.albedo_color = col
+
+	_holo_orbit_imm.clear_surfaces()
+	_holo_orbit_imm.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	var segs := 36
+	for i in range(segs + 1):
+		var ang := float(i) / float(segs) * TAU
+		var wobble := sin(ang * 3.0 + t * 7.0) * 0.34 * stall_factor
+		var r := 0.95 + wobble
+		var y_off := cos(ang * 2.0 + t * 5.0) * 0.28 * stall_factor
+		_holo_orbit_imm.surface_add_vertex(Vector3(cos(ang) * r, y_off, sin(ang) * r * 0.72))
+	_holo_orbit_imm.surface_end()
+
+
+func _animate_scientists_worried(t: float, delta: float) -> void:
+	for i in range(_scientists.size()):
+		var sc := _scientists[i]
+		if not is_instance_valid(sc):
+			continue
+		var arms: Array = sc.get_meta("arms", [])
+		for a_idx in range(arms.size()):
+			var a: Node3D = arms[a_idx]
+			if is_instance_valid(a):
+				var wave := 0.85 + sin(t * 5.5 + float(i + a_idx)) * 0.35
+				a.rotation.z = lerpf(a.rotation.z, wave, clampf(delta * 8.0, 0.0, 1.0))
+
+
+func _animate_scientists_shock(hop_y: float, delta: float) -> void:
+	var base_xs := [1.9, 3.65]
+	for i in range(mini(_scientists.size(), 2)):
+		var sc := _scientists[i]
+		if not is_instance_valid(sc):
+			continue
+		sc.position.y = -2.15 + hop_y
+		sc.position.x = lerpf(sc.position.x, base_xs[i] + 0.35, clampf(delta * 8.0, 0.0, 1.0))
+		sc.rotation.y = lerpf(sc.rotation.y, 0.0, clampf(delta * 10.0, 0.0, 1.0))
+		var arms: Array = sc.get_meta("arms", [])
+		for a in arms:
+			if is_instance_valid(a):
+				a.rotation.z = lerpf(a.rotation.z, 2.55, clampf(delta * 12.0, 0.0, 1.0))
+
+
+func _animate_scientists_amazed(t: float, delta: float) -> void:
+	for i in range(_scientists.size()):
+		var sc := _scientists[i]
+		if not is_instance_valid(sc):
+			continue
+		sc.position.y = -2.15
+		sc.rotation.y = lerpf(sc.rotation.y, -0.25 if i == 0 else -0.45, clampf(delta * 6.0, 0.0, 1.0))
+		var arms: Array = sc.get_meta("arms", [])
+		for a_idx in range(arms.size()):
+			var a: Node3D = arms[a_idx]
+			if is_instance_valid(a):
+				var clap := 1.45 + sin(t * 11.0 + float(a_idx) * PI) * 0.32
+				a.rotation.z = lerpf(a.rotation.z, clap, clampf(delta * 10.0, 0.0, 1.0))
+
+
+func _make_flat_vector_scientist(
+	skin_col: Color,
+	hair_col: Color,
+	coat_col: Color,
+	shirt_col: Color,
+	with_glasses: bool,
+	with_tablet: bool
+) -> Node3D:
+	var root := Node3D.new()
+	var mat_skin := _make_toon_mat(skin_col, 0.25, 0.10)
+	var mat_hair := _make_toon_mat(hair_col, 0.20, 0.04)
+	var mat_coat := _make_toon_mat(coat_col, 0.28, 0.08)
+	var mat_lapel := _make_toon_mat(Color(0.23, 0.30, 0.40), 0.20, 0.06)
+	var mat_trousers := _make_toon_mat(Color(0.12, 0.16, 0.24), 0.20, 0.04)
+	var mat_shirt := _make_toon_mat(shirt_col, 0.25, 0.08)
+
+	# Separated navy trousers + shoes grounded on floor (Y = 0)
+	for lz in [-0.11, 0.11]:
+		var leg := MeshInstance3D.new()
+		var lcyl := CylinderMesh.new()
+		lcyl.top_radius = 0.085
+		lcyl.bottom_radius = 0.075
+		lcyl.height = 0.56
+		lcyl.radial_segments = 10
+		leg.mesh = lcyl
+		leg.position = Vector3(0.0, 0.28, lz)
+		leg.material_override = mat_trousers
+		root.add_child(leg)
+
+	# Light-gray/blue-shaded lab coat torso + dark lapel stripes & inner shirt collar
+	var coat := MeshInstance3D.new()
+	var ccyl := CylinderMesh.new()
+	ccyl.top_radius = 0.20
+	ccyl.bottom_radius = 0.27
+	ccyl.height = 0.72
+	ccyl.radial_segments = 12
+	coat.mesh = ccyl
+	coat.position = Vector3(0.0, 0.80, 0.0)
+	coat.material_override = mat_coat
+	root.add_child(coat)
+
+	var shirt := MeshInstance3D.new()
+	var sbox := BoxMesh.new()
+	sbox.size = Vector3(0.14, 0.34, 0.14)
+	shirt.mesh = sbox
+	shirt.position = Vector3(-0.14, 0.96, 0.0)
+	shirt.material_override = mat_shirt
+	root.add_child(shirt)
+
+	for sz in [-0.09, 0.09]:
+		var lapel := MeshInstance3D.new()
+		var lbox := BoxMesh.new()
+		lbox.size = Vector3(0.06, 0.38, 0.05)
+		lapel.mesh = lbox
+		lapel.position = Vector3(-0.18, 0.94, sz)
+		lapel.rotation.x = 0.18 if sz > 0.0 else -0.18
+		lapel.material_override = mat_lapel
+		root.add_child(lapel)
+
+	# Skin-toned spherical head + dark hair cap
+	var head := MeshInstance3D.new()
+	var hsph := SphereMesh.new()
+	hsph.radius = 0.21
+	hsph.height = 0.42
+	head.mesh = hsph
+	head.position = Vector3(0.0, 1.36, 0.0)
+	head.material_override = mat_skin
+	root.add_child(head)
+
+	var hair := MeshInstance3D.new()
+	var hrsph := SphereMesh.new()
+	hrsph.radius = 0.22
+	hrsph.height = 0.26
+	hair.mesh = hrsph
+	hair.position = Vector3(0.03, 1.46, 0.0)
+	hair.material_override = mat_hair
+	root.add_child(hair)
+
+	if with_glasses:
+		var glasses := MeshInstance3D.new()
+		var gbox := BoxMesh.new()
+		gbox.size = Vector3(0.10, 0.065, 0.28)
+		glasses.mesh = gbox
+		glasses.position = Vector3(-0.18, 1.37, 0.0)
+		glasses.material_override = mat_hair
+		root.add_child(glasses)
+
+	# Articulated Arms (+ optional glowing cyan tablet/clipboard)
+	var arms: Array[Node3D] = []
+	for s in [-1.0, 1.0]:
+		var pivot := Node3D.new()
+		pivot.position = Vector3(0.0, 1.08, s * 0.25)
+		pivot.rotation.z = 0.35
+		root.add_child(pivot)
+		var arm := MeshInstance3D.new()
+		var abox := BoxMesh.new()
+		abox.size = Vector3(0.11, 0.46, 0.11)
+		arm.mesh = abox
+		arm.position = Vector3(0.0, -0.20, 0.0)
+		arm.material_override = mat_coat
+		pivot.add_child(arm)
+		if with_tablet and s > 0.0:
+			var tab := MeshInstance3D.new()
+			var tbox := BoxMesh.new()
+			tbox.size = Vector3(0.24, 0.04, 0.18)
+			tab.mesh = tbox
+			tab.position = Vector3(-0.08, -0.42, 0.0)
+			tab.material_override = _make_unshaded_mat(Color(0.32, 0.90, 1.0))
+			pivot.add_child(tab)
+		arms.append(pivot)
+	root.set_meta("arms", arms)
+	return root
+
+
+func _make_toon_mat(albedo: Color, rim_amt: float, self_lit: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = albedo
+	m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+	m.specular_mode = BaseMaterial3D.SPECULAR_TOON
+	m.roughness = 1.0
+	m.metallic = 0.0
+	m.rim_enabled = true
+	m.rim = rim_amt
+	m.rim_tint = 0.2
+	m.emission_enabled = true
+	m.emission = albedo
+	m.emission_energy_multiplier = self_lit
+	return m
+
+
+func _make_unshaded_mat(col: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = col
+	if col.a < 0.999:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	return m
 
 
 static func _smoothstep(x: float) -> float:

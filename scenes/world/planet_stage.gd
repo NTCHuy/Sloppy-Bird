@@ -56,13 +56,11 @@ var _turbine_rotors: Array[Node3D] = []
 var _blinking_beacons: Array[StandardMaterial3D] = []
 var _anim_time: float = 0.0
 
-# Chapter 2 Storm FX & IASA Facility Setpiece
+# Chapter 2 Storm FX
 var _storm_fx_root: Node3D
 var _rain_particles: GPUParticles3D
 var _gust_ribbons: Array[MeshInstance3D] = []
 var _distant_iasa_silhouette: Node3D
-var _iasa_facility: Node3D
-var _iasa_refs: Dictionary = {}
 
 # Space / Outer-Planet backdrop (Act II/III via F12)
 var _space_world: Node3D
@@ -95,7 +93,6 @@ func _ready() -> void:
 	add_child(boss)
 
 	_build_coastal_cliffs_environment()
-	_build_iasa_facility()
 	_build_space_planetary_environment()
 	_build_ghost_trajectory_arc()
 
@@ -114,8 +111,7 @@ func start_title_backdrop() -> void:
 	in_boss_phase = false
 	_clear_dynamic_objects()
 	boss.visible = false
-	if _iasa_facility:
-		_iasa_facility.visible = false
+	cinema.hide_iasa_facility()
 	apply_planet_environment("earth")
 	bird.configure_for_planet(PlanetsData.get_planet("earth"), 0)
 	AudioDirector.set_rain_intensity(0.0)
@@ -134,8 +130,7 @@ func launch_planet(planet_id: String, mode: GameState.LaunchMode) -> void:
 	score_changed.emit(score)
 	_clear_dynamic_objects()
 	boss.visible = false
-	if _iasa_facility:
-		_iasa_facility.visible = false
+	cinema.hide_iasa_facility()
 
 	apply_planet_environment(planet_id)
 	var suit_tier := GameState.get_suit_tier_for_planet(planet_id)
@@ -314,14 +309,19 @@ func _process(delta: float) -> void:
 	if not is_running_stage:
 		_set_ghost_arc_visible(false)
 		AudioDirector.set_airspeed(0.0, true)
-		if cinema.mode == CinemaDirector.Mode.IASA_SUITING_UP:
+		if cinema.is_suiting_up_beat():
 			if _rain_particles:
 				_rain_particles.emitting = false
 			var env := world_env.environment
 			if env and env.sky and env.sky.sky_material is ShaderMaterial:
 				var sm := env.sky.sky_material as ShaderMaterial
 				var cur_h: Color = sm.get_shader_parameter("horizon_color")
-				sm.set_shader_parameter("horizon_color", cur_h.lerp(Color(0.36, 0.72, 0.78), clampf(delta * 0.85, 0.0, 1.0)))
+				sm.set_shader_parameter("horizon_color", cur_h.lerp(Color(0.28, 0.56, 0.68), clampf(delta * 0.85, 0.0, 1.0)))
+				if cinema.is_starry_visor_beat():
+					var cur_z: Color = sm.get_shader_parameter("zenith_color")
+					var cur_s: float = float(sm.get_shader_parameter("starfield_strength"))
+					sm.set_shader_parameter("zenith_color", cur_z.lerp(Color(0.03, 0.06, 0.18), clampf(delta * 1.4, 0.0, 1.0)))
+					sm.set_shader_parameter("starfield_strength", lerpf(cur_s, 0.88, clampf(delta * 1.4, 0.0, 1.0)))
 		return
 
 	AudioDirector.set_airspeed(bird.velocity.length(), bool(current_planet.get("airless", false)))
@@ -388,9 +388,7 @@ func _on_cutscene_finished(kind: String) -> void:
 		"boss_defeat":
 			boss.visible = false
 			cinema.play_orbital_escape(current_planet)
-		"iasa_window_slam":
-			cinema.play_iasa_suiting_up(_iasa_facility.global_position, _iasa_refs)
-		"iasa_suiting_up":
+		"iasa_climax", "iasa_window_slam", "iasa_suiting_up":
 			GameState.mark_planet_completed("earth_gale", score)
 			GameState.unlock_act_two()
 			stage_cleared.emit("earth_gale", score, false)
@@ -1649,264 +1647,7 @@ func _apply_coastal_palette(is_gale: bool) -> void:
 func _start_iasa_window_slam_sequence(fac_pos: Vector3) -> void:
 	is_running_stage = false
 	_clear_obstacles_only()
-	if _iasa_facility:
-		_iasa_facility.global_position = fac_pos
-		_iasa_facility.visible = true
-	_reset_iasa_facility_state()
-	cinema.play_iasa_window_slam(fac_pos, _iasa_refs)
-
-
-func _reset_iasa_facility_state() -> void:
-	var keys: Array = _iasa_refs.get("console_keys", [])
-	for k in keys:
-		if is_instance_valid(k) and k.material_override is StandardMaterial3D:
-			(k.material_override as StandardMaterial3D).albedo_color = Color(0.22, 0.45, 0.58)
-	var status_ring := _iasa_refs.get("holo_status_ring") as MeshInstance3D
-	if is_instance_valid(status_ring) and status_ring.material_override is StandardMaterial3D:
-		(status_ring.material_override as StandardMaterial3D).albedo_color = Color(1.0, 0.34, 0.34, 0.85)
-	var probe := _iasa_refs.get("holo_probe") as Node3D
-	if is_instance_valid(probe):
-		probe.rotation = Vector3.ZERO
-	var engs: Array = _iasa_refs.get("engineers", [])
-	var base_xs := [2.2, 4.6]
-	for i in range(mini(engs.size(), 2)):
-		var e: Node3D = engs[i]
-		if is_instance_valid(e):
-			e.position = Vector3(base_xs[i], -2.15, -1.6 if i == 0 else -1.9)
-			var arms: Array = e.get_meta("arms", [])
-			for a in arms:
-				if is_instance_valid(a):
-					a.rotation.z = 0.25
-
-
-func _build_iasa_facility() -> void:
-	_iasa_facility = Node3D.new()
-	_iasa_facility.name = "IASAFacility"
-	_iasa_facility.visible = false
-	add_child(_iasa_facility)
-
-	var wall_mat := _make_flat_toon_mat(Color(0.92, 0.95, 0.98), 0.35)
-	var trim_mat := _make_flat_toon_mat(Color(0.14, 0.26, 0.48), 0.45)
-	var gold_mat := _make_flat_toon_mat(Color(0.98, 0.76, 0.24), 0.5)
-	var floor_mat := _make_flat_toon_mat(Color(0.18, 0.24, 0.36), 0.2)
-
-	# 1. Sea-cliff foundation & Open Observation Ledge (-X exterior)
-	var cliff := MeshInstance3D.new()
-	var cbox := BoxMesh.new()
-	cbox.size = Vector3(11.0, 4.4, 9.0)
-	cliff.mesh = cbox
-	cliff.position = Vector3(3.2, -4.4, -1.5)
-	cliff.material_override = _make_flat_toon_mat(Color(0.16, 0.25, 0.38), 0.3)
-	_iasa_facility.add_child(cliff)
-
-	var ledge := MeshInstance3D.new()
-	var lbox := BoxMesh.new()
-	lbox.size = Vector3(2.2, 0.32, 3.6)
-	ledge.mesh = lbox
-	ledge.position = Vector3(-0.9, -2.1, 0.0)
-	ledge.material_override = trim_mat
-	_iasa_facility.add_child(ledge)
-
-	# 2. Exterior Console Pad with 3 glowing vector keys
-	var pedestal := MeshInstance3D.new()
-	var pbox := BoxMesh.new()
-	pbox.size = Vector3(0.7, 0.55, 1.1)
-	pedestal.mesh = pbox
-	pedestal.position = Vector3(-0.55, -1.7, 0.0)
-	pedestal.material_override = trim_mat
-	_iasa_facility.add_child(pedestal)
-
-	var console_keys: Array[MeshInstance3D] = []
-	for i in range(3):
-		var key := MeshInstance3D.new()
-		var kbox := BoxMesh.new()
-		kbox.size = Vector3(0.18, 0.08, 0.22)
-		key.mesh = kbox
-		key.position = Vector3(-0.58, -1.39, -0.30 + float(i) * 0.30)
-		key.material_override = _make_unshaded_mat(Color(0.22, 0.45, 0.58))
-		_iasa_facility.add_child(key)
-		console_keys.append(key)
-
-	# 3. Geometric Lab Shell (Floor, Back Wall, Roof, Gold Trim, Panoramic Glass Wall)
-	var lab_floor := MeshInstance3D.new()
-	var lfbox := BoxMesh.new()
-	lfbox.size = Vector3(8.0, 0.3, 8.0)
-	lab_floor.mesh = lfbox
-	lab_floor.position = Vector3(4.0, -2.15, -2.0)
-	lab_floor.material_override = floor_mat
-	_iasa_facility.add_child(lab_floor)
-
-	var back_wall := MeshInstance3D.new()
-	var bwbox := BoxMesh.new()
-	bwbox.size = Vector3(8.0, 6.2, 0.4)
-	back_wall.mesh = bwbox
-	back_wall.position = Vector3(4.0, 0.9, -5.8)
-	back_wall.material_override = wall_mat
-	_iasa_facility.add_child(back_wall)
-
-	var roof := MeshInstance3D.new()
-	var rbox := BoxMesh.new()
-	rbox.size = Vector3(9.4, 0.55, 8.6)
-	roof.mesh = rbox
-	roof.position = Vector3(4.1, 4.1, -2.0)
-	roof.rotation.z = -0.05
-	roof.material_override = wall_mat
-	_iasa_facility.add_child(roof)
-
-	var fascia := MeshInstance3D.new()
-	var fbox := BoxMesh.new()
-	fbox.size = Vector3(0.32, 0.36, 8.6)
-	fascia.mesh = fbox
-	fascia.position = Vector3(-0.45, 3.88, -2.0)
-	fascia.material_override = gold_mat
-	_iasa_facility.add_child(fascia)
-
-	# Panoramic Glass Wall at local X = 0.0
-	var glass := MeshInstance3D.new()
-	var gbox := BoxMesh.new()
-	gbox.size = Vector3(0.08, 5.8, 7.2)
-	glass.mesh = gbox
-	glass.position = Vector3(0.0, 0.85, -1.6)
-	glass.material_override = _make_unshaded_mat(Color(0.42, 0.86, 0.98, 0.24))
-	_iasa_facility.add_child(glass)
-
-	# 4. Glowing Cyan 3D Holographic Wind-Tunnel Simulation inside the Lab
-	var holo_root := Node3D.new()
-	holo_root.position = Vector3(3.2, 0.35, -0.4)
-	_iasa_facility.add_child(holo_root)
-
-	var holo_rings: Array[MeshInstance3D] = []
-	var holo_ring_mat := _make_unshaded_mat(Color(0.28, 0.92, 1.0, 0.55))
-	for i in range(4):
-		var hr := MeshInstance3D.new()
-		var htor := TorusMesh.new()
-		htor.inner_radius = 0.92
-		htor.outer_radius = 0.99
-		hr.mesh = htor
-		hr.rotation = Vector3(0.0, 0.0, PI * 0.5)
-		hr.position = Vector3(-1.5 + float(i) * 1.0, 0.0, 0.0)
-		hr.material_override = holo_ring_mat
-		holo_root.add_child(hr)
-		holo_rings.append(hr)
-
-	var holo_status_ring := MeshInstance3D.new()
-	var stor := TorusMesh.new()
-	stor.inner_radius = 1.18
-	stor.outer_radius = 1.28
-	holo_status_ring.mesh = stor
-	holo_status_ring.rotation = Vector3(0.0, 0.0, PI * 0.5)
-	holo_status_ring.material_override = _make_unshaded_mat(Color(1.0, 0.34, 0.34, 0.85))
-	holo_root.add_child(holo_status_ring)
-
-	var holo_probe := Node3D.new()
-	holo_root.add_child(holo_probe)
-	var pbody := MeshInstance3D.new()
-	var pcyl := CylinderMesh.new()
-	pcyl.top_radius = 0.04
-	pcyl.bottom_radius = 0.34
-	pcyl.height = 0.95
-	pcyl.radial_segments = 12
-	pbody.mesh = pcyl
-	pbody.rotation = Vector3(0.0, 0.0, -PI * 0.5)
-	pbody.material_override = _make_unshaded_mat(Color(0.65, 0.98, 1.0, 0.92))
-	holo_probe.add_child(pbody)
-
-	# 5. Two Stylized Flat-Vector IASA Engineers
-	var engineers: Array[Node3D] = []
-	var eng_positions := [Vector3(2.2, -2.15, -1.6), Vector3(4.6, -2.15, -1.9)]
-	for i in range(2):
-		var eng := _make_flat_vector_engineer(wall_mat, trim_mat, i == 0)
-		eng.position = eng_positions[i]
-		_iasa_facility.add_child(eng)
-		engineers.append(eng)
-
-	# 6. Warm Assembly Bay Perch (for Suiting Up cutscene)
-	var perch := MeshInstance3D.new()
-	var perch_cyl := CylinderMesh.new()
-	perch_cyl.top_radius = 0.52
-	perch_cyl.bottom_radius = 0.65
-	perch_cyl.height = 0.9
-	perch.mesh = perch_cyl
-	perch.position = Vector3(4.2, -1.55, -3.8)
-	perch.material_override = gold_mat
-	_iasa_facility.add_child(perch)
-
-	var spot_cone := MeshInstance3D.new()
-	var sc := CylinderMesh.new()
-	sc.top_radius = 0.45
-	sc.bottom_radius = 1.65
-	sc.height = 4.6
-	spot_cone.mesh = sc
-	spot_cone.position = Vector3(4.2, 0.8, -3.8)
-	spot_cone.material_override = _make_unshaded_mat(Color(1.0, 0.92, 0.65, 0.16))
-	_iasa_facility.add_child(spot_cone)
-
-	_iasa_refs = {
-		"console_keys": console_keys,
-		"holo_root": holo_root,
-		"holo_rings": holo_rings,
-		"holo_probe": holo_probe,
-		"holo_status_ring": holo_status_ring,
-		"engineers": engineers,
-		"perch_local": Vector3(4.2, -0.78, -3.8),
-	}
-
-
-func _make_flat_vector_engineer(coat_mat: Material, accent_mat: Material, with_cap: bool) -> Node3D:
-	var root := Node3D.new()
-	var body := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.24
-	cyl.bottom_radius = 0.32
-	cyl.height = 1.05
-	cyl.radial_segments = 12
-	body.mesh = cyl
-	body.position = Vector3(0.0, 0.55, 0.0)
-	body.material_override = coat_mat
-	root.add_child(body)
-
-	var head := MeshInstance3D.new()
-	var sph := SphereMesh.new()
-	sph.radius = 0.22
-	sph.height = 0.44
-	head.mesh = sph
-	head.position = Vector3(0.0, 1.28, 0.0)
-	head.material_override = _make_flat_toon_mat(Color(0.95, 0.78, 0.65), 0.3)
-	root.add_child(head)
-
-	var glasses := MeshInstance3D.new()
-	var gbox := BoxMesh.new()
-	gbox.size = Vector3(0.32, 0.08, 0.32)
-	glasses.mesh = gbox
-	glasses.position = Vector3(-0.08, 1.30, 0.0)
-	glasses.material_override = accent_mat
-	root.add_child(glasses)
-
-	if with_cap:
-		var badge := MeshInstance3D.new()
-		var bbox := BoxMesh.new()
-		bbox.size = Vector3(0.28, 0.10, 0.28)
-		badge.mesh = bbox
-		badge.position = Vector3(0.0, 1.48, 0.0)
-		badge.material_override = accent_mat
-		root.add_child(badge)
-
-	var arms: Array[Node3D] = []
-	for s in [-1.0, 1.0]:
-		var pivot := Node3D.new()
-		pivot.position = Vector3(0.0, 0.96, s * 0.30)
-		pivot.rotation.z = 0.25
-		root.add_child(pivot)
-		var arm := MeshInstance3D.new()
-		var abox := BoxMesh.new()
-		abox.size = Vector3(0.14, 0.52, 0.14)
-		arm.mesh = abox
-		arm.position = Vector3(0.0, -0.22, 0.0)
-		arm.material_override = coat_mat
-		pivot.add_child(arm)
-		arms.append(pivot)
-	root.set_meta("arms", arms)
-	return root
+	cinema.play_iasa_window_slam(fac_pos)
 
 
 func _update_space_parallax(delta: float) -> void:
