@@ -43,11 +43,12 @@ var _squish_amount: float = 0.0
 var _wing_splay_override: float = -1.0
 var _peck_tilt: float = 0.0
 
-# Continuous Ribbon Trail
-const RIBBON_POINTS := 18
+# Continuous Ribbon Trail (pooled MultiMeshInstance3D — zero per-frame allocations)
+const RIBBON_POINTS := 16
 var _ribbon_points: Array[Vector3] = []
-var _ribbon_mesh_inst: MeshInstance3D
-var _ribbon_imm: ImmediateMesh
+var _ribbon_mm_inst: MultiMeshInstance3D
+var _ribbon_mm: MultiMesh
+var _last_powerup_sig: String = ""
 
 # Procedural flat-vector rig references
 var _rig_root: Node3D
@@ -318,17 +319,15 @@ func _physics_process(delta: float) -> void:
 func _update_timers(delta: float) -> void:
 	if invuln_timer > 0.0:
 		invuln_timer = maxf(invuln_timer - delta, 0.0)
-	var power_changed := false
 	if shield_timer > 0.0:
 		shield_timer = maxf(shield_timer - delta, 0.0)
-		power_changed = true
 	if gyro_timer > 0.0:
 		gyro_timer = maxf(gyro_timer - delta, 0.0)
-		power_changed = true
 	if ion_boost_timer > 0.0:
 		ion_boost_timer = maxf(ion_boost_timer - delta, 0.0)
-		power_changed = true
-	if power_changed:
+	var sig := "%d|%d|%d" % [ceili(shield_timer), ceili(gyro_timer), ceili(ion_boost_timer)]
+	if sig != _last_powerup_sig:
+		_last_powerup_sig = sig
 		_emit_powerups()
 
 
@@ -636,18 +635,24 @@ func _build_procedural_rig() -> void:
 	tail.material_override = mat_wing_tip
 	_rig_root.add_child(tail)
 
-	# 7. Clean Continuous Ribbon Trail (world-space ImmediateMesh)
-	_ribbon_imm = ImmediateMesh.new()
-	_ribbon_mesh_inst = MeshInstance3D.new()
-	_ribbon_mesh_inst.top_level = true
-	_ribbon_mesh_inst.mesh = _ribbon_imm
+	# 7. Clean Continuous Ribbon Trail (world-space MultiMeshInstance3D)
+	_ribbon_mm = MultiMesh.new()
+	_ribbon_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_ribbon_mm.use_colors = true
+	_ribbon_mm.instance_count = RIBBON_POINTS
+	var rquad := QuadMesh.new()
+	rquad.size = Vector2(0.28, 0.14)
+	_ribbon_mm.mesh = rquad
+	_ribbon_mm_inst = MultiMeshInstance3D.new()
+	_ribbon_mm_inst.top_level = true
+	_ribbon_mm_inst.multimesh = _ribbon_mm
 	var rmat := StandardMaterial3D.new()
 	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	rmat.vertex_color_use_as_albedo = true
 	rmat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_ribbon_mesh_inst.material_override = rmat
-	add_child(_ribbon_mesh_inst)
+	_ribbon_mm_inst.material_override = rmat
+	add_child(_ribbon_mm_inst)
 
 	# 8. IASA Equipment Root (hidden completely in Act I BARE state)
 	_suit_root = Node3D.new()
@@ -889,7 +894,7 @@ func _build_particles() -> void:
 	_rcs_up_particles = _make_particle_emitter(
 		Color(0.84, 0.94, 1.0, 0.85),
 		Vector3(-0.35, -1.0, 0.0),
-		3.8, 0.32, 0.10, 14, true
+		3.8, 0.32, 0.10, 10, true
 	)
 	_rcs_up_particles.position = Vector3(-0.28, -0.22, 0.0)
 	_rig_root.add_child(_rcs_up_particles)
@@ -897,7 +902,7 @@ func _build_particles() -> void:
 	_rcs_brake_particles = _make_particle_emitter(
 		Color(0.84, 0.94, 1.0, 0.85),
 		Vector3(1.0, -0.15, 0.0),
-		4.2, 0.28, 0.09, 14, true
+		4.2, 0.28, 0.09, 10, true
 	)
 	_rcs_brake_particles.position = Vector3(0.45, -0.05, 0.0)
 	_rig_root.add_child(_rcs_brake_particles)
@@ -905,7 +910,7 @@ func _build_particles() -> void:
 	_ember_particles = _make_particle_emitter(
 		Color(1.0, 0.74, 0.30, 0.95),
 		Vector3(-1.0, 0.12, 0.0),
-		7.5, 0.55, 0.08, 36, false
+		7.5, 0.55, 0.08, 20, false
 	)
 	_ember_particles.position = Vector3(0.1, 0.0, 0.0)
 	_rig_root.add_child(_ember_particles)
@@ -913,7 +918,7 @@ func _build_particles() -> void:
 	_booster_particles = _make_particle_emitter(
 		Color(0.55, 0.90, 1.0, 0.92),
 		Vector3(-1.0, 0.0, 0.0),
-		6.2, 0.42, 0.12, 28, false
+		6.2, 0.42, 0.12, 16, false
 	)
 	_booster_particles.position = Vector3(-0.55, 0.06, 0.0)
 	_rig_root.add_child(_booster_particles)
@@ -969,7 +974,7 @@ func _reset_ribbon() -> void:
 
 
 func _update_ribbon(delta: float) -> void:
-	if _ribbon_imm == null:
+	if _ribbon_mm == null:
 		return
 	var anchor := global_position + Vector3(-0.46, 0.02, 0.0)
 	if _ribbon_points.is_empty():
@@ -980,19 +985,16 @@ func _update_ribbon(delta: float) -> void:
 		var drift := Vector3(-0.22, sin(_time * 6.5 - float(i) * 0.55) * 0.015, 0.0)
 		_ribbon_points[i] = _ribbon_points[i].lerp(prev + drift, clampf(delta * 24.0, 0.0, 1.0))
 
-	_ribbon_imm.clear_surfaces()
-	_ribbon_imm.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
 	var base_col := Color(1.0, 0.94, 0.78) if _suit_state == GameState.SuitState.BARE else Color(0.55, 0.92, 1.0)
 	for i in range(_ribbon_points.size()):
 		var t := float(i) / float(_ribbon_points.size() - 1)
-		var half_w := lerpf(0.085, 0.008, t)
-		var alpha := lerpf(0.68, 0.0, t)
 		var p := _ribbon_points[i]
-		_ribbon_imm.surface_set_color(Color(base_col.r, base_col.g, base_col.b, alpha))
-		_ribbon_imm.surface_add_vertex(p + Vector3(0.0, half_w, 0.0))
-		_ribbon_imm.surface_set_color(Color(base_col.r, base_col.g, base_col.b, alpha))
-		_ribbon_imm.surface_add_vertex(p + Vector3(0.0, -half_w, 0.0))
-	_ribbon_imm.surface_end()
+		var next_p := _ribbon_points[i - 1] if i > 0 else anchor + Vector3(0.2, 0.0, 0.0)
+		var dir := next_p - p
+		var ang := atan2(dir.y, dir.x) if dir.length_squared() > 0.0001 else 0.0
+		var b := Basis(Vector3.FORWARD, -ang).scaled(Vector3(1.0, lerpf(1.0, 0.14, t), 1.0))
+		_ribbon_mm.set_instance_transform(i, Transform3D(b, p))
+		_ribbon_mm.set_instance_color(i, Color(base_col.r, base_col.g, base_col.b, lerpf(0.62, 0.0, t)))
 
 
 func _emit_powerups() -> void:

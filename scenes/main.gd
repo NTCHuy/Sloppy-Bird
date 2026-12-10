@@ -21,6 +21,7 @@ func _ready() -> void:
 	stage.bird.powerup_changed.connect(hud.update_powerups)
 	stage.score_changed.connect(hud.update_score)
 	stage.stage_progress_changed.connect(hud.update_stage_progress)
+	stage.visor_overlay_updated.connect(hud.update_visor_overlay)
 	stage.stage_failed.connect(_on_stage_failed)
 	stage.stage_cleared.connect(_on_stage_cleared)
 

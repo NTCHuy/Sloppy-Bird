@@ -12,26 +12,189 @@ signal settings_requested
 const PlanetsData = preload("res://data/planets.gd")
 const StoryActsData = preload("res://data/story_acts.gd")
 const ComingSoonArtScript = preload("res://ui/coming_soon_art.gd")
+const VISOR_VIGNETTE_SHADER = preload("res://shaders/visor_vignette.gdshader")
+
+
+class _VisorCanvas extends Control:
+	var planet_name: String = "MOON"
+	var gravity: float = 1.62
+	var weight_kg: float = 1.7
+	var pressure_atm: float = 0.0
+	var heat: float = 0.0
+	var hull: int = 3
+	var max_hull: int = 3
+	var score: int = 0
+	var stage_progress: float = 0.0
+	var in_boss: bool = false
+	var boss_name: String = ""
+	var boss_phase: int = 1
+	var boss_progress: float = 0.0
+	var powerup_tags: Array[Dictionary] = []
+
+	var bird_screen: Vector2 = Vector2(280.0, 320.0)
+	var spring_pos: Vector2 = Vector2(216.0, 342.0)
+	var spring_vel: Vector2 = Vector2.ZERO
+	var spring_initialized: bool = false
+
+	var boss_screen: Vector2 = Vector2(-999.0, -999.0)
+	var boss_radius_px: float = 72.0
+	var boss_tag: String = ""
+	var telegraphs: Array = []
+	var hazards: Array = []
+	var near_obstacles: Array = []
+	var anim_time: float = 0.0
+
+	func step_spring(delta: float) -> void:
+		anim_time += delta
+		var vp := get_viewport_rect().size
+		if vp.x < 10.0 or vp.y < 10.0:
+			return
+		var target := bird_screen + Vector2(-64.0, 22.0)
+		target.x = clampf(target.x, 128.0, vp.x - 190.0)
+		target.y = clampf(target.y, 92.0, vp.y - 76.0)
+		if not spring_initialized:
+			spring_pos = target
+			spring_vel = Vector2.ZERO
+			spring_initialized = true
+		else:
+			var force := (target - spring_pos) * 78.0 - spring_vel * 16.0
+			spring_vel += force * delta
+			spring_pos += spring_vel * delta
+		queue_redraw()
+
+	func _draw() -> void:
+		var vp := get_viewport_rect().size
+		if vp.x < 10.0 or vp.y < 10.0:
+			return
+		var heat_t := clampf((heat - 0.22) / 0.55, 0.0, 1.0)
+		var base_col := Color(0.298, 0.910, 1.0).lerp(Color(1.0, 0.620, 0.173), heat_t)
+		var hud_col := Color(base_col.r, base_col.g, base_col.b, 0.68)
+		var dim_col := Color(base_col.r, base_col.g, base_col.b, 0.22)
+		var font := ThemeDB.fallback_font
+
+		# 1. Peripheral Visor Frame: curved corner brackets & subtle lens curvature arcs
+		var pad := 16.0
+		var brk := 26.0
+		var c_pts := [
+			[Vector2(pad, pad + brk), Vector2(pad, pad), Vector2(pad + brk, pad)],
+			[Vector2(vp.x - pad - brk, pad), Vector2(vp.x - pad, pad), Vector2(vp.x - pad, pad + brk)],
+			[Vector2(pad, vp.y - pad - brk), Vector2(pad, vp.y - pad), Vector2(pad + brk, vp.y - pad)],
+			[Vector2(vp.x - pad - brk, vp.y - pad), Vector2(vp.x - pad, vp.y - pad), Vector2(vp.x - pad, vp.y - pad - brk)],
+		]
+		for corner in c_pts:
+			draw_line(corner[0], corner[1], hud_col, 1.6, true)
+			draw_line(corner[1], corner[2], hud_col, 1.6, true)
+
+		# Subtle top & bottom curved lens arcs
+		draw_arc(Vector2(vp.x * 0.5, vp.y * 1.48), vp.y * 1.46, -PI * 0.59, -PI * 0.41, 24, dim_col, 1.2, true)
+		draw_arc(Vector2(vp.x * 0.5, -vp.y * 0.48), vp.y * 1.46, PI * 0.41, PI * 0.59, 24, dim_col, 1.2, true)
+
+		# Faint side altitude ticks
+		for ti in range(5):
+			var ty := lerpf(vp.y * 0.28, vp.y * 0.72, float(ti) / 4.0)
+			var tick_w := 8.0 if ti == 2 else 4.5
+			draw_line(Vector2(pad + 4.0, ty), Vector2(pad + 4.0 + tick_w, ty), dim_col, 1.0, true)
+			draw_line(Vector2(vp.x - pad - 4.0 - tick_w, ty), Vector2(vp.x - pad - 4.0, ty), dim_col, 1.0, true)
+
+		# 2. Borderless Minimalist Top-Left Holographic Header + Hairline Progress
+		var hdr_txt := "%s  ·  %d" % [planet_name, score]
+		_draw_text_shadow(font, Vector2(28.0, 36.0), hdr_txt, 15, Color(base_col.r, base_col.g, base_col.b, 0.88))
+		var bar_p := Vector2(28.0, 44.0)
+		var bar_w := 164.0
+		var prog_val := boss_progress if in_boss else stage_progress
+		draw_line(bar_p, bar_p + Vector2(bar_w, 0.0), dim_col, 2.5, true)
+		draw_line(bar_p, bar_p + Vector2(bar_w * clampf(prog_val, 0.0, 1.0), 0.0), hud_col, 2.5, true)
+		if in_boss and not boss_name.is_empty():
+			_draw_text_shadow(font, Vector2(28.0, 60.0), "%s · P%d" % [boss_name.to_upper(), boss_phase], 11, Color(1.0, 0.74, 0.30, 0.85))
+		var pu_x := 28.0
+		var pu_y := 76.0 if in_boss else 62.0
+		for pu in powerup_tags:
+			var pcol: Color = pu["color"]
+			_draw_text_shadow(font, Vector2(pu_x, pu_y), str(pu["text"]), 12, Color(pcol.r, pcol.g, pcol.b, 0.86))
+			pu_x += 78.0
+
+		# 3. Focal-Zone Curved Telemetry Arcs (behind/below bird)
+		var arc_c := spring_pos
+		var thm_start := deg_to_rad(132.0)
+		var thm_end := deg_to_rad(228.0)
+		draw_arc(arc_c, 48.0, thm_start, thm_end, 16, dim_col, 3.0, true)
+		var heat_clamped := clampf(heat, 0.0, 1.0)
+		if heat_clamped > 0.01:
+			var thm_fill := lerpf(thm_start, thm_end, heat_clamped)
+			var thm_col := Color(0.298, 0.910, 1.0, 0.82) if heat_clamped < 0.45 else (Color(1.0, 0.620, 0.173, 0.86) if heat_clamped < 0.78 else Color(1.0, 0.28, 0.22, 0.92))
+			draw_arc(arc_c, 48.0, thm_start, thm_fill, 14, thm_col, 3.4, true)
+		_draw_text_shadow(font, arc_c + Vector2(-58.0, -34.0), "THM", 9, hud_col)
+
+		# Hull Integrity Arc Segments
+		var hull_r := 36.0
+		var seg_span := deg_to_rad(84.0) / maxf(float(max_hull), 1.0)
+		var gap_rad := deg_to_rad(5.0)
+		for hi in range(max_hull):
+			var a0 := deg_to_rad(138.0) + float(hi) * seg_span + gap_rad * 0.5
+			var a1 := deg_to_rad(138.0) + float(hi + 1) * seg_span - gap_rad * 0.5
+			var seg_col := Color(1.0, 0.88, 0.48, 0.82) if hi < hull else dim_col
+			draw_arc(arc_c, hull_r, a0, a1, 8, seg_col, 3.2, true)
+
+		# Crisp floating monospace telemetry readout
+		var p_txt := "0 atm" if pressure_atm < 0.0005 else ("%.3f atm" % pressure_atm if pressure_atm < 0.1 else "%.1f atm" % pressure_atm)
+		var tel_txt := "g: %.2f m/s² | WT: %.1f kg | %s" % [gravity, weight_kg, p_txt]
+		var leader_a := arc_c + Vector2(-34.0, 38.0)
+		var leader_b := arc_c + Vector2(-18.0, 50.0)
+		draw_line(leader_a, leader_b, dim_col, 1.0, true)
+		_draw_text_shadow(font, leader_b + Vector2(4.0, 4.0), tel_txt, 11, Color(base_col.r, base_col.g, base_col.b, 0.78))
+
+		# 4. Target-Lock Brackets & 0.8s Boss Projectile Telegraph Lines
+		for ob in near_obstacles:
+			var top_pt: Vector2 = ob["top"]
+			var bot_pt: Vector2 = ob["bot"]
+			var ob_col := Color(base_col.r, base_col.g, base_col.b, 0.30)
+			draw_line(top_pt + Vector2(-8.0, 0.0), top_pt + Vector2(8.0, 0.0), ob_col, 1.2, true)
+			draw_line(bot_pt + Vector2(-8.0, 0.0), bot_pt + Vector2(8.0, 0.0), ob_col, 1.2, true)
+
+		if in_boss and boss_screen.x > -100.0:
+			_draw_target_brackets(boss_screen, boss_radius_px, Color(1.0, 0.62, 0.18, 0.62), 14.0)
+			_draw_text_shadow(font, boss_screen + Vector2(-boss_radius_px, -boss_radius_px - 8.0), boss_tag, 11, Color(1.0, 0.76, 0.34, 0.78))
+
+		for h_pt in hazards:
+			if h_pt is Vector2:
+				_draw_target_brackets(h_pt, 18.0, Color(1.0, 0.56, 0.20, 0.76), 6.0)
+
+		for tg in telegraphs:
+			var from_pt: Vector2 = tg["from"]
+			var to_pt: Vector2 = tg["to"]
+			var prog: float = float(tg["progress"])
+			var pulse := 0.55 + 0.45 * sin(anim_time * 24.0)
+			var warn_col := Color(1.0, 0.48, 0.18, clampf(0.45 + prog * 0.45, 0.0, 0.90) * pulse)
+			draw_dashed_line(from_pt, to_pt, warn_col, 1.6, 8.0, true)
+			var lock_r := lerpf(28.0, 12.0, prog)
+			_draw_target_brackets(from_pt, lock_r, warn_col, 6.0)
+
+	func _draw_target_brackets(center: Vector2, half_sz: float, col: Color, arm: float) -> void:
+		var tl := center + Vector2(-half_sz, -half_sz)
+		var tr := center + Vector2(half_sz, -half_sz)
+		var bl := center + Vector2(-half_sz, half_sz)
+		var br := center + Vector2(half_sz, half_sz)
+		draw_line(tl, tl + Vector2(arm, 0.0), col, 1.4, true)
+		draw_line(tl, tl + Vector2(0.0, arm), col, 1.4, true)
+		draw_line(tr, tr + Vector2(-arm, 0.0), col, 1.4, true)
+		draw_line(tr, tr + Vector2(0.0, arm), col, 1.4, true)
+		draw_line(bl, bl + Vector2(arm, 0.0), col, 1.4, true)
+		draw_line(bl, bl + Vector2(0.0, -arm), col, 1.4, true)
+		draw_line(br, br + Vector2(-arm, 0.0), col, 1.4, true)
+		draw_line(br, br + Vector2(0.0, -arm), col, 1.4, true)
+
+	func _draw_text_shadow(font: Font, pos: Vector2, txt: String, sz: int, col: Color) -> void:
+		draw_string(font, pos + Vector2(1.0, 1.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, Color(0.02, 0.04, 0.08, col.a * 0.72))
+		draw_string(font, pos, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, col)
+
 
 var _act_one_hidden: bool = true
 var _can_pause: bool = false
 
 var _hud_root: MarginContainer
-var _planet_label: Label
-var _score_label: Label
-var _hull_container: HBoxContainer
-var _progress_bar: ProgressBar
-var _boss_label: Label
-
-# Top-right compact numeric physics badges (Act II+ only)
-var _gravity_val: Label
-var _weight_val: Label
-var _pressure_val: Label
-var _heat_bar: ProgressBar
-var _heat_fill_sb: StyleBoxFlat
-var _visor_frame: Control
-
-var _powerup_bar: HBoxContainer
+var _visor_vignette: ColorRect
+var _visor_vignette_mat: ShaderMaterial
+var _visor_canvas: _VisorCanvas
 var _moon_hints: Control
 var _moon_hint_timer: float = 0.0
 
@@ -82,6 +245,8 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if _visor_canvas and _visor_canvas.visible:
+		_visor_canvas.step_spring(delta)
 	if _fps_badge and _fps_badge.visible:
 		_fps_timer += delta
 		if _fps_timer >= 0.25:
@@ -104,8 +269,10 @@ func set_act_one_mode(is_act_one: bool) -> void:
 	_act_one_hidden = is_act_one
 	if is_act_one:
 		_hud_root.visible = false
-		if _visor_frame:
-			_visor_frame.visible = false
+		if _visor_vignette:
+			_visor_vignette.visible = false
+		if _visor_canvas:
+			_visor_canvas.visible = false
 		_moon_hints.visible = false
 		_cinema_overlay.visible = false
 
@@ -124,13 +291,19 @@ func _on_settings_changed() -> void:
 func set_hud_visible(vis: bool) -> void:
 	if _act_one_hidden:
 		_hud_root.visible = false
-		if _visor_frame:
-			_visor_frame.visible = false
+		if _visor_vignette:
+			_visor_vignette.visible = false
+		if _visor_canvas:
+			_visor_canvas.visible = false
 		_moon_hints.visible = false
 		return
 	_hud_root.visible = vis
-	if _visor_frame:
-		_visor_frame.visible = vis
+	if _visor_vignette:
+		_visor_vignette.visible = vis
+	if _visor_canvas:
+		_visor_canvas.visible = vis
+		if vis:
+			_visor_canvas.spring_initialized = false
 	if not vis:
 		_moon_hints.visible = false
 
@@ -148,66 +321,57 @@ func show_moon_hints_if_needed(is_airless: bool) -> void:
 
 
 func update_telemetry(t: Dictionary) -> void:
-	if _act_one_hidden:
+	if _act_one_hidden or _visor_canvas == null:
 		return
-	_planet_label.text = str(t.get("planet_name", "Earth")).to_upper()
-	var g := float(t.get("gravity", 9.81))
-	var w := float(t.get("weight_kg", 10.0))
-	var p := float(t.get("pressure_atm", 1.0))
-	var h := float(t.get("heat", 0.0))
+	_visor_canvas.planet_name = str(t.get("planet_name", "Earth")).to_upper()
+	_visor_canvas.gravity = float(t.get("gravity", 9.81))
+	_visor_canvas.weight_kg = float(t.get("weight_kg", 10.0))
+	_visor_canvas.pressure_atm = float(t.get("pressure_atm", 1.0))
+	var h := clampf(float(t.get("heat", 0.0)), 0.0, 1.0)
+	_visor_canvas.heat = h
+	if _visor_vignette_mat:
+		_visor_vignette_mat.set_shader_parameter("heat_ratio", h)
 
-	_gravity_val.text = "%.2f m/s²" % g
-	_weight_val.text = "%.1f kg" % w
-	_pressure_val.text = "0 atm" if p < 0.0005 else ("%.3f atm" % p if p < 0.1 else "%.1f atm" % p)
-	var clamped_h := clampf(h, 0.0, 1.0)
-	_heat_bar.value = clamped_h * 100.0
-	if _heat_fill_sb:
-		if clamped_h < 0.35:
-			_heat_fill_sb.bg_color = Color(0.32, 0.88, 1.0)
-		elif clamped_h < 0.72:
-			_heat_fill_sb.bg_color = Color(1.0, 0.74, 0.24)
-		else:
-			_heat_fill_sb.bg_color = Color(1.0, 0.28, 0.20)
+
+func update_visor_overlay(data: Dictionary) -> void:
+	if _act_one_hidden or _visor_canvas == null:
+		return
+	_visor_canvas.bird_screen = data.get("bird_screen", _visor_canvas.bird_screen)
+	_visor_canvas.near_obstacles = data.get("near_obstacles", [])
+	_visor_canvas.boss_screen = data.get("boss_screen", Vector2(-999.0, -999.0))
+	_visor_canvas.boss_radius_px = float(data.get("boss_radius_px", 72.0))
+	_visor_canvas.boss_tag = str(data.get("boss_tag", ""))
+	_visor_canvas.telegraphs = data.get("telegraphs", [])
+	_visor_canvas.hazards = data.get("hazards", [])
 
 
 func update_hull(current: int, max_h: int) -> void:
-	if _act_one_hidden:
+	if _act_one_hidden or _visor_canvas == null:
 		return
-	for child in _hull_container.get_children():
-		child.queue_free()
-	for i in range(max_h):
-		var pip := Panel.new()
-		pip.custom_minimum_size = Vector2(18, 10)
-		var sb := StyleBoxFlat.new()
-		sb.set_corner_radius_all(5)
-		sb.bg_color = Color(1.0, 0.88, 0.52, 0.96) if i < current else Color(1.0, 1.0, 1.0, 0.18)
-		pip.add_theme_stylebox_override("panel", sb)
-		_hull_container.add_child(pip)
+	_visor_canvas.hull = current
+	_visor_canvas.max_hull = max_h
 
 
 func update_score(val: int) -> void:
-	if _act_one_hidden:
+	if _act_one_hidden or _visor_canvas == null:
 		return
-	_score_label.text = "%d" % val
+	_visor_canvas.score = val
 
 
 func update_stage_progress(progress: float, in_boss: bool, boss_name: String, boss_phase: int, boss_progress: float) -> void:
-	if _act_one_hidden:
+	if _act_one_hidden or _visor_canvas == null:
 		return
-	if in_boss:
-		_boss_label.visible = true
-		_boss_label.text = "%s · P%d" % [boss_name.to_upper(), boss_phase]
-		_progress_bar.value = clampf(boss_progress * 100.0, 0.0, 100.0)
-	else:
-		_boss_label.visible = false
-		_progress_bar.value = clampf(progress * 100.0, 0.0, 100.0)
+	_visor_canvas.stage_progress = progress
+	_visor_canvas.in_boss = in_boss
+	_visor_canvas.boss_name = boss_name
+	_visor_canvas.boss_phase = boss_phase
+	_visor_canvas.boss_progress = boss_progress
 
 
 func update_powerups(timers: Dictionary) -> void:
-	if _act_one_hidden:
+	if _act_one_hidden or _visor_canvas == null:
 		return
-	for child in _powerup_bar.get_children():
-		child.queue_free()
+	var tags: Array[Dictionary] = []
 	var specs := [
 		["aerogel_shield", "SHIELD", Color(0.42, 0.92, 1.0)],
 		["gyro_stabilizer", "GYRO", Color(1.0, 0.86, 0.34)],
@@ -216,13 +380,8 @@ func update_powerups(timers: Dictionary) -> void:
 	for spec in specs:
 		var rem: float = float(timers.get(spec[0], 0.0))
 		if rem > 0.05:
-			var pill := _make_pill_panel(Color(0.06, 0.10, 0.18, 0.72), spec[2])
-			var lbl := Label.new()
-			lbl.text = "%s %.0fs" % [spec[1], ceilf(rem)]
-			lbl.add_theme_font_size_override("font_size", 13)
-			lbl.add_theme_color_override("font_color", spec[2])
-			pill.add_child(lbl)
-			_powerup_bar.add_child(pill)
+			tags.append({"text": "%s %.0fs" % [spec[1], ceilf(rem)], "color": spec[2]})
+	_visor_canvas.powerup_tags = tags
 
 
 func show_cinema_overlay(caption: String, subtitle: String, skippable: bool) -> void:
@@ -279,21 +438,26 @@ func hide_act_two_complete() -> void:
 
 
 func play_visor_boot_animation(telemetry: Dictionary) -> void:
-	## Diegetic Visor Reveal: powers on the Living Physics HUD for the very first time!
+	## Diegetic Visor Reveal: powers on the Curved Holographic Visor for the very first time!
 	_act_one_hidden = false
 	update_telemetry(telemetry)
 	update_hull(3, 3)
 	update_score(0)
 	update_stage_progress(1.0, false, "", 0, 0.0)
 	_hud_root.visible = true
-	_hud_root.modulate.a = 0.0
+	_visor_vignette.visible = true
+	_visor_vignette.modulate.a = 0.0
+	_visor_canvas.visible = true
+	_visor_canvas.modulate.a = 0.0
+	_visor_canvas.queue_redraw()
 	_visor_boot_overlay.visible = true
 	_visor_boot_overlay.modulate.a = 0.92
 	_visor_scanline.position.y = 0.0
 
 	var vp_h := get_viewport().get_visible_rect().size.y
 	var tw := create_tween().set_parallel(true)
-	tw.tween_property(_hud_root, "modulate:a", 1.0, 1.1).set_trans(Tween.TRANS_SINE)
+	tw.tween_property(_visor_vignette, "modulate:a", 1.0, 1.1).set_trans(Tween.TRANS_SINE)
+	tw.tween_property(_visor_canvas, "modulate:a", 1.0, 1.1).set_trans(Tween.TRANS_SINE)
 	tw.tween_property(_visor_scanline, "position:y", vp_h, 0.95).set_trans(Tween.TRANS_CUBIC)
 	tw.tween_property(_visor_boot_overlay, "modulate:a", 0.0, 1.35).set_delay(0.35)
 	tw.chain().tween_callback(func(): _visor_boot_overlay.visible = false)
@@ -352,22 +516,21 @@ func _populate_logbook_drawer() -> void:
 
 
 func _build_ui() -> void:
-	# 1. Active Gameplay Minimalist Diegetic IASA Visor Telemetry Strip (Act II+ only)
-	_visor_frame = Control.new()
-	_visor_frame.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_visor_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_visor_frame.visible = false
-	add_child(_visor_frame)
+	# 1. Diegetic Iron Man / JARVIS Curved Holographic Visor (Act II+ only; zero opaque boxes)
+	_visor_vignette = ColorRect.new()
+	_visor_vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_visor_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_visor_vignette_mat = ShaderMaterial.new()
+	_visor_vignette_mat.shader = VISOR_VIGNETTE_SHADER
+	_visor_vignette.material = _visor_vignette_mat
+	_visor_vignette.visible = false
+	add_child(_visor_vignette)
 
-	var top_visor_line := ColorRect.new()
-	top_visor_line.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	top_visor_line.offset_left = 24
-	top_visor_line.offset_right = -24
-	top_visor_line.offset_top = 8
-	top_visor_line.offset_bottom = 10
-	top_visor_line.color = Color(0.36, 0.88, 1.0, 0.24)
-	top_visor_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_visor_frame.add_child(top_visor_line)
+	_visor_canvas = _VisorCanvas.new()
+	_visor_canvas.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_visor_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_visor_canvas.visible = false
+	add_child(_visor_canvas)
 
 	_hud_root = MarginContainer.new()
 	_hud_root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -381,97 +544,6 @@ func _build_ui() -> void:
 	var main_vb := VBoxContainer.new()
 	main_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hud_root.add_child(main_vb)
-
-	var top_row := HBoxContainer.new()
-	top_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_row.add_theme_constant_override("separation", 12)
-	main_vb.add_child(top_row)
-
-	var left_pill := _make_pill_panel(Color(0.04, 0.09, 0.18, 0.64), Color(0.36, 0.88, 1.0, 0.36))
-	top_row.add_child(left_pill)
-	var left_hb := HBoxContainer.new()
-	left_hb.add_theme_constant_override("separation", 12)
-	left_pill.add_child(left_hb)
-
-	var info_vb := VBoxContainer.new()
-	info_vb.add_theme_constant_override("separation", 4)
-	left_hb.add_child(info_vb)
-
-	var name_row := HBoxContainer.new()
-	name_row.add_theme_constant_override("separation", 10)
-	info_vb.add_child(name_row)
-
-	_planet_label = Label.new()
-	_planet_label.text = "EARTH"
-	_planet_label.add_theme_font_size_override("font_size", 15)
-	_planet_label.add_theme_color_override("font_color", Color(1.0, 0.94, 0.80))
-	name_row.add_child(_planet_label)
-
-	_hull_container = HBoxContainer.new()
-	_hull_container.add_theme_constant_override("separation", 5)
-	_hull_container.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	name_row.add_child(_hull_container)
-
-	_score_label = Label.new()
-	_score_label.text = "0"
-	_score_label.add_theme_font_size_override("font_size", 14)
-	_score_label.add_theme_color_override("font_color", Color(0.80, 0.88, 1.0))
-	name_row.add_child(_score_label)
-
-	_boss_label = Label.new()
-	_boss_label.visible = false
-	_boss_label.add_theme_font_size_override("font_size", 11)
-	_boss_label.add_theme_color_override("font_color", Color(1.0, 0.78, 0.42))
-	info_vb.add_child(_boss_label)
-
-	_progress_bar = ProgressBar.new()
-	_progress_bar.custom_minimum_size = Vector2(180, 6)
-	_progress_bar.show_percentage = false
-	info_vb.add_child(_progress_bar)
-
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_row.add_child(spacer)
-
-	var right_pill := _make_pill_panel(Color(0.04, 0.09, 0.18, 0.64), Color(0.36, 0.88, 1.0, 0.36))
-	right_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_row.add_child(right_pill)
-	var tel_hb := HBoxContainer.new()
-	tel_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tel_hb.add_theme_constant_override("separation", 14)
-	right_pill.add_child(tel_hb)
-
-	_gravity_val = _add_telemetry_cell(tel_hb, "GRAVITY", "9.81 m/s²")
-	_weight_val = _add_telemetry_cell(tel_hb, "WEIGHT (10kg)", "10.0 kg")
-	_pressure_val = _add_telemetry_cell(tel_hb, "PRESSURE", "1.0 atm")
-
-	var heat_vb := VBoxContainer.new()
-	heat_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	heat_vb.add_theme_constant_override("separation", 4)
-	tel_hb.add_child(heat_vb)
-	var heat_lbl := Label.new()
-	heat_lbl.text = "HEAT"
-	heat_lbl.add_theme_font_size_override("font_size", 10)
-	heat_lbl.add_theme_color_override("font_color", Color(0.72, 0.78, 0.88))
-	heat_vb.add_child(heat_lbl)
-	_heat_bar = ProgressBar.new()
-	_heat_bar.custom_minimum_size = Vector2(74, 10)
-	_heat_bar.show_percentage = false
-	var heat_bg_sb := StyleBoxFlat.new()
-	heat_bg_sb.bg_color = Color(0.08, 0.14, 0.24, 0.85)
-	heat_bg_sb.set_corner_radius_all(4)
-	_heat_fill_sb = StyleBoxFlat.new()
-	_heat_fill_sb.bg_color = Color(0.32, 0.88, 1.0)
-	_heat_fill_sb.set_corner_radius_all(4)
-	_heat_bar.add_theme_stylebox_override("background", heat_bg_sb)
-	_heat_bar.add_theme_stylebox_override("fill", _heat_fill_sb)
-	heat_vb.add_child(_heat_bar)
-
-	_powerup_bar = HBoxContainer.new()
-	_powerup_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_powerup_bar.add_theme_constant_override("separation", 8)
-	main_vb.add_child(_powerup_bar)
 
 	var bottom_spacer := Control.new()
 	bottom_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL

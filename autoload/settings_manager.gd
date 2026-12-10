@@ -117,14 +117,25 @@ func apply_to_environment(env: Environment) -> void:
 			env.glow_enabled = false
 		GlowQuality.LOW:
 			env.glow_enabled = true
-			env.glow_intensity = 0.22
-			env.glow_strength = 0.55
-			env.glow_bloom = 0.06
+			env.glow_intensity = 0.20
+			env.glow_strength = 0.50
+			env.glow_bloom = 0.04
 		GlowQuality.ON:
 			env.glow_enabled = true
 			env.glow_intensity = 0.38
 			env.glow_strength = 0.68
 			env.glow_bloom = 0.14
+
+
+func is_low_or_medium() -> bool:
+	return current_preset == Preset.LOW or current_preset == Preset.MEDIUM or particle_density <= 0.70
+
+
+func apply_to_sun_light(light: DirectionalLight3D) -> void:
+	if light == null:
+		return
+	var is_mobile := OS.has_feature("mobile") or OS.get_name() in ["Android", "iOS"]
+	light.shadow_enabled = (current_preset == Preset.HIGH) and not is_mobile
 
 
 func save_settings() -> void:

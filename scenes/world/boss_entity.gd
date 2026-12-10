@@ -15,6 +15,7 @@ var current_phase: int = 1
 var rings_in_phase: int = 0
 const RINGS_PER_PHASE := 3
 const TOTAL_PHASES := 3
+const TELEGRAPH_DURATION := 0.8
 
 var _time: float = 0.0
 var _visual_root: Node3D
@@ -22,10 +23,19 @@ var _spin_parts: Array[Node3D] = []
 var _hazard_timer: float = 0.0
 var _ring_timer: float = 0.0
 var _hazards: Array[Dictionary] = []
+var _telegraphs: Array[Dictionary] = []
 var _resonance_rings: Array[Dictionary] = []
 var _rng := RandomNumberGenerator.new()
 var _calming: bool = false
 var _calm_fade: float = 1.0
+
+# Cached shared meshes & materials per encounter (zero runtime allocations)
+var _hazard_mesh: Mesh
+var _hazard_mat: StandardMaterial3D
+var _ring_mesh: TorusMesh
+var _ring_mat: StandardMaterial3D
+var _telegraph_mesh: SphereMesh
+var _telegraph_mat: StandardMaterial3D
 
 
 func _ready() -> void:
@@ -40,9 +50,10 @@ func configure(p_boss_id: String, p_boss_name: String) -> void:
 	active = false
 	_calming = false
 	_calm_fade = 1.0
-	_hazard_timer = 1.1
+	_hazard_timer = 1.45
 	_ring_timer = 0.8
 	_clear_spawned()
+	_build_cached_assets()
 	_build_boss_visuals()
 
 
@@ -51,16 +62,24 @@ func start_encounter() -> void:
 	phase_changed.emit(current_phase, 0.0)
 
 
-func step_boss(delta: float, bird: SloppyBird) -> void:
+func step_boss(delta: float, bird: SloppyBird, camera: Camera3D = null) -> void:
 	_time += delta
-	# Keep towering environmental storm anchored ahead on right flank of flight lane
-	var target_x := bird.global_position.x + 12.8
-	global_position.x = lerpf(global_position.x, target_x, clampf(delta * 5.0, 0.0, 1.0))
-	global_position.y = sin(_time * 1.1) * 0.9
+	# Anchor environmental storm cleanly near ~82%-85% right edge of viewport
+	var target_x := bird.global_position.x + 14.8
+	if camera != null and is_instance_valid(camera):
+		var vp := camera.get_viewport()
+		if vp:
+			var vr := vp.get_visible_rect().size
+			var aspect := vr.x / maxf(vr.y, 1.0)
+			var half_h := absf(camera.global_position.z) * tan(deg_to_rad(camera.fov * 0.5))
+			var half_w := half_h * aspect
+			target_x = clampf(bird.global_position.x + 4.6 + half_w * 0.66, bird.global_position.x + 12.8, bird.global_position.x + 17.0)
+	global_position.x = lerpf(global_position.x + bird.velocity.x * delta, target_x, clampf(delta * 8.0, 0.0, 1.0))
+	global_position.y = sin(_time * 1.1) * 0.85
 	global_position.z = 0.0
 
-	# Animate swirling storm geometry
-	var spin_mult := (1.0 + float(current_phase - 1) * 0.45) * _calm_fade
+	# Animate swirling storm geometry + subtle wind-up pulse when telegraphing
+	var spin_mult := (1.0 + float(current_phase - 1) * 0.40) * _calm_fade
 	for i in range(_spin_parts.size()):
 		var part := _spin_parts[i]
 		if is_instance_valid(part):
@@ -76,11 +95,20 @@ func step_boss(delta: float, bird: SloppyBird) -> void:
 	if not active:
 		return
 
-	# Spawn environmental storm hazards (speed & cadence scale cleanly across phases 1..3)
+	var is_rebalanced := boss_id in ["dust_devil_colossus", "sulfuric_super_cell"]
+	var max_concurrent := (1 if current_phase == 1 else 2) if is_rebalanced else 4
+
 	_hazard_timer -= delta
 	if _hazard_timer <= 0.0:
-		_spawn_hazard(bird)
-		_hazard_timer = maxf(1.55 - float(current_phase) * 0.24, 0.82)
+		if (_hazards.size() + _telegraphs.size()) < max_concurrent:
+			_queue_hazard_telegraph(bird)
+		_hazard_timer = maxf(2.15 - float(current_phase) * 0.25, 1.45) if is_rebalanced else maxf(1.55 - float(current_phase) * 0.24, 0.82)
+
+	_update_telegraphs(delta)
+	if not _telegraphs.is_empty():
+		scale = Vector3.ONE * (1.0 + sin(_time * 18.0) * 0.035)
+	else:
+		scale = Vector3.ONE
 
 	# Spawn glowing Sky-style Resonance Rings for Sloppy Bird to fly through
 	_ring_timer -= delta
@@ -92,105 +120,221 @@ func step_boss(delta: float, bird: SloppyBird) -> void:
 	_update_rings(delta, bird)
 
 
-func _spawn_hazard(bird: SloppyBird) -> void:
-	var h_node := MeshInstance3D.new()
-	var mat := StandardMaterial3D.new()
-	var vx := -7.2 - float(current_phase) * 1.4
-	var vy := 0.0
-	var radius := 0.72
-	var start_y := clampf(bird.global_position.y + _rng.randf_range(-2.6, 2.6), -4.2, 5.2)
+func collect_visor_overlay_data(camera: Camera3D) -> Dictionary:
+	var out := {
+		"boss_screen": Vector2(-999.0, -999.0),
+		"boss_radius_px": 72.0,
+		"boss_tag": "%s · P%d" % [boss_name.to_upper(), current_phase],
+		"telegraphs": [],
+		"hazards": [],
+	}
+	if camera == null:
+		return out
+	var b_pos := global_position
+	if not camera.is_position_behind(b_pos):
+		out["boss_screen"] = camera.unproject_position(b_pos)
+	var tgs: Array[Dictionary] = []
+	for tg in _telegraphs:
+		var from_w := Vector3(global_position.x - 1.6, float(tg["y"]), 0.0)
+		var v: Vector2 = tg["vel"]
+		var to_w := from_w + Vector3(v.x * 1.1, v.y * 1.1, 0.0)
+		if not camera.is_position_behind(from_w) and not camera.is_position_behind(to_w):
+			tgs.append({
+				"from": camera.unproject_position(from_w),
+				"to": camera.unproject_position(to_w),
+				"progress": 1.0 - clampf(float(tg["time_left"]) / float(tg["duration"]), 0.0, 1.0),
+			})
+	out["telegraphs"] = tgs
+	var h_pts: Array[Vector2] = []
+	for h in _hazards:
+		var n: MeshInstance3D = h["node"]
+		if is_instance_valid(n) and not camera.is_position_behind(n.global_position):
+			h_pts.append(camera.unproject_position(n.global_position))
+	out["hazards"] = h_pts
+	return out
 
+
+func _build_cached_assets() -> void:
+	var h_mat := StandardMaterial3D.new()
 	match boss_id:
 		"dust_devil_colossus":
 			var cyl := CylinderMesh.new()
-			cyl.top_radius = 0.65
-			cyl.bottom_radius = 0.35
-			cyl.height = 1.6
-			h_node.mesh = cyl
-			mat.albedo_color = Color(0.88, 0.42, 0.24)
-			mat.emission_enabled = true
-			mat.emission = Color(0.95, 0.45, 0.20)
-			mat.emission_energy_multiplier = 0.5
-			radius = 0.78
+			cyl.top_radius = 0.62
+			cyl.bottom_radius = 0.34
+			cyl.height = 1.45
+			cyl.radial_segments = 8
+			_hazard_mesh = cyl
+			h_mat.albedo_color = Color(0.88, 0.42, 0.24)
+			h_mat.emission_enabled = true
+			h_mat.emission = Color(0.95, 0.45, 0.20)
+			h_mat.emission_energy_multiplier = 0.65
 		"sulfuric_super_cell":
 			var orb := SphereMesh.new()
-			orb.radius = 0.72
-			orb.height = 1.44
-			h_node.mesh = orb
-			mat.albedo_color = Color(1.0, 0.76, 0.22)
-			mat.emission_enabled = true
-			mat.emission = Color(1.0, 0.82, 0.28)
-			mat.emission_energy_multiplier = 1.2
-			vy = _rng.randf_range(-1.2, 1.2)
+			orb.radius = 0.66
+			orb.height = 1.32
+			orb.radial_segments = 12
+			orb.rings = 8
+			_hazard_mesh = orb
+			h_mat.albedo_color = Color(1.0, 0.76, 0.22)
+			h_mat.emission_enabled = true
+			h_mat.emission = Color(1.0, 0.82, 0.28)
+			h_mat.emission_energy_multiplier = 1.2
 		"great_red_spot":
 			var torus := TorusMesh.new()
 			torus.inner_radius = 0.45
 			torus.outer_radius = 0.85
-			h_node.mesh = torus
-			mat.albedo_color = Color(0.90, 0.32, 0.18)
-			mat.emission_enabled = true
-			mat.emission = Color(1.0, 0.42, 0.22)
-			mat.emission_energy_multiplier = 0.9
-			vx -= 1.4
-			radius = 0.86
+			_hazard_mesh = torus
+			h_mat.albedo_color = Color(0.90, 0.32, 0.18)
+			h_mat.emission_enabled = true
+			h_mat.emission = Color(1.0, 0.42, 0.22)
+			h_mat.emission_energy_multiplier = 0.9
 		"cryovolcano_geyser":
-			# Rising icy crystal plume from below!
 			var cone := CylinderMesh.new()
 			cone.top_radius = 0.06
 			cone.bottom_radius = 0.62
 			cone.height = 2.0
 			cone.radial_segments = 10
-			h_node.mesh = cone
-			mat.albedo_color = Color(0.75, 0.95, 1.0)
-			mat.emission_enabled = true
-			mat.emission = Color(0.55, 0.92, 1.0)
-			mat.emission_energy_multiplier = 1.1
+			_hazard_mesh = cone
+			h_mat.albedo_color = Color(0.75, 0.95, 1.0)
+			h_mat.emission_enabled = true
+			h_mat.emission = Color(0.55, 0.92, 1.0)
+			h_mat.emission_energy_multiplier = 1.1
+		_:
+			var shard := PrismMesh.new()
+			shard.size = Vector3(1.4, 0.65, 0.65)
+			_hazard_mesh = shard
+			h_mat.albedo_color = Color(0.42, 0.68, 1.0)
+			h_mat.emission_enabled = true
+			h_mat.emission = Color(0.58, 0.36, 1.0)
+			h_mat.emission_energy_multiplier = 1.35
+	_hazard_mat = h_mat
+
+	_ring_mesh = TorusMesh.new()
+	_ring_mesh.inner_radius = 1.15
+	_ring_mesh.outer_radius = 1.38
+	_ring_mesh.rings = 24
+	_ring_mesh.ring_segments = 10
+	_ring_mat = StandardMaterial3D.new()
+	_ring_mat.albedo_color = Color(1.0, 0.92, 0.58)
+	_ring_mat.emission_enabled = true
+	_ring_mat.emission = Color(1.0, 0.86, 0.42)
+	_ring_mat.emission_energy_multiplier = 2.0
+
+	_telegraph_mesh = SphereMesh.new()
+	_telegraph_mesh.radius = 0.42
+	_telegraph_mesh.height = 0.84
+	_telegraph_mesh.radial_segments = 10
+	_telegraph_mesh.rings = 6
+	_telegraph_mat = StandardMaterial3D.new()
+	_telegraph_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_telegraph_mat.albedo_color = Color(1.0, 0.66, 0.24)
+
+
+func _pick_fair_y(bird: SloppyBird) -> float:
+	var candidate := clampf(bird.global_position.y + _rng.randf_range(-2.2, 2.2), -3.6, 4.4)
+	for _try in range(4):
+		var too_close := false
+		for h in _hazards:
+			var n: MeshInstance3D = h["node"]
+			if is_instance_valid(n) and absf(n.global_position.y - candidate) < 3.4:
+				too_close = true
+				break
+		if not too_close:
+			for tg in _telegraphs:
+				if absf(float(tg["y"]) - candidate) < 3.4:
+					too_close = true
+					break
+		if not too_close:
+			return candidate
+		candidate = clampf(candidate + (3.5 if candidate < 0.4 else -3.5), -3.6, 4.4)
+	return candidate
+
+
+func _queue_hazard_telegraph(bird: SloppyBird) -> void:
+	var vx := -3.9 - float(current_phase) * 0.55
+	var vy := 0.0
+	var radius := 0.72
+	var start_y := _pick_fair_y(bird)
+
+	match boss_id:
+		"dust_devil_colossus":
+			vx = -3.9 - float(current_phase) * 0.55
+			radius = 0.74
+		"sulfuric_super_cell":
+			vx = -3.7 - float(current_phase) * 0.50
+			vy = _rng.randf_range(-0.55, 0.55)
+			radius = 0.68
+		"great_red_spot":
+			vx = -7.6 - float(current_phase) * 1.2
+			radius = 0.86
+		"cryovolcano_geyser":
 			start_y = -5.2
 			vy = 4.6 + float(current_phase) * 0.7
 			vx = -4.2
 			radius = 0.82
 		_:
-			# Neptune Great Dark Spot supersonic shards
-			var shard := PrismMesh.new()
-			shard.size = Vector3(1.4, 0.65, 0.65)
-			h_node.mesh = shard
-			mat.albedo_color = Color(0.42, 0.68, 1.0)
-			mat.emission_enabled = true
-			mat.emission = Color(0.58, 0.36, 1.0)
-			mat.emission_energy_multiplier = 1.35
-			vx -= 2.2
+			vx = -8.4 - float(current_phase) * 1.3
 			radius = 0.76
 
-	h_node.material_override = mat
-	h_node.top_level = true
-	add_child(h_node)
-	h_node.global_position = Vector3(global_position.x - 1.4, start_y, 0.0)
-	_hazards.append({
-		"node": h_node,
+	var muzzle := MeshInstance3D.new()
+	muzzle.mesh = _telegraph_mesh
+	muzzle.material_override = _telegraph_mat
+	muzzle.top_level = true
+	add_child(muzzle)
+	muzzle.global_position = Vector3(global_position.x - 1.6, start_y, 0.0)
+	_telegraphs.append({
+		"time_left": TELEGRAPH_DURATION,
+		"duration": TELEGRAPH_DURATION,
+		"y": start_y,
 		"vel": Vector2(vx, vy),
 		"radius": radius,
+		"muzzle": muzzle,
+	})
+
+
+func _update_telegraphs(delta: float) -> void:
+	var idx := _telegraphs.size() - 1
+	while idx >= 0:
+		var tg: Dictionary = _telegraphs[idx]
+		tg["time_left"] = float(tg["time_left"]) - delta
+		var muzzle: MeshInstance3D = tg["muzzle"]
+		if is_instance_valid(muzzle):
+			var p := 1.0 - clampf(float(tg["time_left"]) / float(tg["duration"]), 0.0, 1.0)
+			muzzle.global_position = Vector3(global_position.x - 1.6, float(tg["y"]), 0.0)
+			var s := 0.45 + p * 0.85 + sin(_time * 28.0) * 0.10
+			muzzle.scale = Vector3(s, s, s)
+		if float(tg["time_left"]) <= 0.0:
+			if is_instance_valid(muzzle):
+				muzzle.queue_free()
+			_launch_telegraphed_hazard(tg)
+			_telegraphs.remove_at(idx)
+		idx -= 1
+
+
+func _launch_telegraphed_hazard(tg: Dictionary) -> void:
+	var h_node := MeshInstance3D.new()
+	h_node.mesh = _hazard_mesh
+	h_node.material_override = _hazard_mat
+	h_node.top_level = true
+	add_child(h_node)
+	h_node.global_position = Vector3(global_position.x - 1.6, float(tg["y"]), 0.0)
+	_hazards.append({
+		"node": h_node,
+		"vel": tg["vel"],
+		"radius": float(tg["radius"]),
 	})
 
 
 func _spawn_resonance_ring(bird: SloppyBird) -> void:
 	var ring := MeshInstance3D.new()
-	var torus := TorusMesh.new()
-	torus.inner_radius = 1.15
-	torus.outer_radius = 1.38
-	ring.mesh = torus
+	ring.mesh = _ring_mesh
 	ring.rotation = Vector3(0.0, PI * 0.5, 0.0)
-
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(1.0, 0.92, 0.58)
-	mat.emission_enabled = true
-	mat.emission = Color(1.0, 0.86, 0.42)
-	mat.emission_energy_multiplier = 2.1
-	ring.material_override = mat
+	ring.material_override = _ring_mat
 	ring.top_level = true
 	add_child(ring)
 
 	var ring_y := clampf(_rng.randf_range(-2.6, 3.6), -3.2, 4.0)
-	ring.global_position = Vector3(bird.global_position.x + 15.5, ring_y, 0.0)
+	ring.global_position = Vector3(bird.global_position.x + 12.5, ring_y, 0.0)
 	_resonance_rings.append({
 		"node": ring,
 		"collected": false,
@@ -354,14 +498,15 @@ func _build_boss_visuals() -> void:
 				_spin_parts.append(vring)
 
 
-func _storm_mat(col: Color, alpha: float) -> StandardMaterial3D:
+func _storm_mat(col: Color, _alpha: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(col.r, col.g, col.b, alpha)
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_color = col
+	m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+	m.specular_mode = BaseMaterial3D.SPECULAR_TOON
 	m.emission_enabled = true
 	m.emission = col
-	m.emission_energy_multiplier = 0.65
-	m.roughness = 0.65
+	m.emission_energy_multiplier = 0.55
+	m.roughness = 0.85
 	return m
 
 
@@ -370,6 +515,10 @@ func _clear_spawned() -> void:
 		if is_instance_valid(h["node"]):
 			h["node"].queue_free()
 	_hazards.clear()
+	for tg in _telegraphs:
+		if is_instance_valid(tg["muzzle"]):
+			tg["muzzle"].queue_free()
+	_telegraphs.clear()
 	for r in _resonance_rings:
 		if is_instance_valid(r["node"]):
 			r["node"].queue_free()
