@@ -28,6 +28,8 @@ var _gravity_val: Label
 var _weight_val: Label
 var _pressure_val: Label
 var _heat_bar: ProgressBar
+var _heat_fill_sb: StyleBoxFlat
+var _visor_frame: Control
 
 var _powerup_bar: HBoxContainer
 var _moon_hints: Control
@@ -53,6 +55,7 @@ var _visor_boot_overlay: Control
 var _visor_scanline: ColorRect
 var _act_one_complete_overlay: Control
 var _act_two_unlocked_overlay: Control
+var _act_two_complete_overlay: Control
 var _act_complete_overlay: Control
 var _top_right_pause_overlay: Control
 var _fps_badge: PanelContainer
@@ -71,6 +74,7 @@ func _ready() -> void:
 	_visor_boot_overlay.visible = false
 	_act_one_complete_overlay.visible = false
 	_act_two_unlocked_overlay.visible = false
+	_act_two_complete_overlay.visible = false
 	_act_complete_overlay.visible = false
 	_top_right_pause_overlay.visible = false
 	SettingsManager.settings_changed.connect(_on_settings_changed)
@@ -92,7 +96,7 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("pause") and _can_pause and not _defeat_overlay.visible and not _act_one_complete_overlay.visible and not _act_complete_overlay.visible:
+	if event.is_action_pressed("pause") and _can_pause and not _defeat_overlay.visible and not _act_one_complete_overlay.visible and not _act_two_complete_overlay.visible and not _act_complete_overlay.visible:
 		toggle_pause()
 
 
@@ -100,6 +104,8 @@ func set_act_one_mode(is_act_one: bool) -> void:
 	_act_one_hidden = is_act_one
 	if is_act_one:
 		_hud_root.visible = false
+		if _visor_frame:
+			_visor_frame.visible = false
 		_moon_hints.visible = false
 		_cinema_overlay.visible = false
 
@@ -118,9 +124,13 @@ func _on_settings_changed() -> void:
 func set_hud_visible(vis: bool) -> void:
 	if _act_one_hidden:
 		_hud_root.visible = false
+		if _visor_frame:
+			_visor_frame.visible = false
 		_moon_hints.visible = false
 		return
 	_hud_root.visible = vis
+	if _visor_frame:
+		_visor_frame.visible = vis
 	if not vis:
 		_moon_hints.visible = false
 
@@ -149,7 +159,15 @@ func update_telemetry(t: Dictionary) -> void:
 	_gravity_val.text = "%.2f m/s²" % g
 	_weight_val.text = "%.1f kg" % w
 	_pressure_val.text = "0 atm" if p < 0.0005 else ("%.3f atm" % p if p < 0.1 else "%.1f atm" % p)
-	_heat_bar.value = clampf(h * 100.0, 0.0, 100.0)
+	var clamped_h := clampf(h, 0.0, 1.0)
+	_heat_bar.value = clamped_h * 100.0
+	if _heat_fill_sb:
+		if clamped_h < 0.35:
+			_heat_fill_sb.bg_color = Color(0.32, 0.88, 1.0)
+		elif clamped_h < 0.72:
+			_heat_fill_sb.bg_color = Color(1.0, 0.74, 0.24)
+		else:
+			_heat_fill_sb.bg_color = Color(1.0, 0.28, 0.20)
 
 
 func update_hull(current: int, max_h: int) -> void:
@@ -252,6 +270,14 @@ func hide_act_two_unlocked() -> void:
 	_act_two_unlocked_overlay.visible = false
 
 
+func show_act_two_complete() -> void:
+	_act_two_complete_overlay.visible = true
+
+
+func hide_act_two_complete() -> void:
+	_act_two_complete_overlay.visible = false
+
+
 func play_visor_boot_animation(telemetry: Dictionary) -> void:
 	## Diegetic Visor Reveal: powers on the Living Physics HUD for the very first time!
 	_act_one_hidden = false
@@ -326,12 +352,28 @@ func _populate_logbook_drawer() -> void:
 
 
 func _build_ui() -> void:
-	# 1. Active Gameplay Minimalist Translucent Telemetry Strip (Act II+ only)
+	# 1. Active Gameplay Minimalist Diegetic IASA Visor Telemetry Strip (Act II+ only)
+	_visor_frame = Control.new()
+	_visor_frame.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_visor_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_visor_frame.visible = false
+	add_child(_visor_frame)
+
+	var top_visor_line := ColorRect.new()
+	top_visor_line.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top_visor_line.offset_left = 24
+	top_visor_line.offset_right = -24
+	top_visor_line.offset_top = 8
+	top_visor_line.offset_bottom = 10
+	top_visor_line.color = Color(0.36, 0.88, 1.0, 0.24)
+	top_visor_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_visor_frame.add_child(top_visor_line)
+
 	_hud_root = MarginContainer.new()
 	_hud_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hud_root.add_theme_constant_override("margin_left", 24)
-	_hud_root.add_theme_constant_override("margin_right", 24)
+	_hud_root.add_theme_constant_override("margin_right", 84)
 	_hud_root.add_theme_constant_override("margin_top", 18)
 	_hud_root.add_theme_constant_override("margin_bottom", 18)
 	add_child(_hud_root)
@@ -345,17 +387,11 @@ func _build_ui() -> void:
 	top_row.add_theme_constant_override("separation", 12)
 	main_vb.add_child(top_row)
 
-	var left_pill := _make_pill_panel(Color(0.05, 0.08, 0.16, 0.66), Color(1.0, 1.0, 1.0, 0.18))
+	var left_pill := _make_pill_panel(Color(0.04, 0.09, 0.18, 0.64), Color(0.36, 0.88, 1.0, 0.36))
 	top_row.add_child(left_pill)
 	var left_hb := HBoxContainer.new()
 	left_hb.add_theme_constant_override("separation", 12)
 	left_pill.add_child(left_hb)
-
-	var pause_btn := Button.new()
-	pause_btn.text = "II"
-	pause_btn.custom_minimum_size = Vector2(40, 36)
-	pause_btn.pressed.connect(toggle_pause)
-	left_hb.add_child(pause_btn)
 
 	var info_vb := VBoxContainer.new()
 	info_vb.add_theme_constant_override("separation", 4)
@@ -398,7 +434,7 @@ func _build_ui() -> void:
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_row.add_child(spacer)
 
-	var right_pill := _make_pill_panel(Color(0.05, 0.08, 0.16, 0.66), Color(1.0, 1.0, 1.0, 0.18))
+	var right_pill := _make_pill_panel(Color(0.04, 0.09, 0.18, 0.64), Color(0.36, 0.88, 1.0, 0.36))
 	right_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_row.add_child(right_pill)
 	var tel_hb := HBoxContainer.new()
@@ -415,13 +451,21 @@ func _build_ui() -> void:
 	heat_vb.add_theme_constant_override("separation", 4)
 	tel_hb.add_child(heat_vb)
 	var heat_lbl := Label.new()
-	heat_lbl.text = "HEAT / DRAG"
+	heat_lbl.text = "HEAT"
 	heat_lbl.add_theme_font_size_override("font_size", 10)
 	heat_lbl.add_theme_color_override("font_color", Color(0.72, 0.78, 0.88))
 	heat_vb.add_child(heat_lbl)
 	_heat_bar = ProgressBar.new()
 	_heat_bar.custom_minimum_size = Vector2(74, 10)
 	_heat_bar.show_percentage = false
+	var heat_bg_sb := StyleBoxFlat.new()
+	heat_bg_sb.bg_color = Color(0.08, 0.14, 0.24, 0.85)
+	heat_bg_sb.set_corner_radius_all(4)
+	_heat_fill_sb = StyleBoxFlat.new()
+	_heat_fill_sb.bg_color = Color(0.32, 0.88, 1.0)
+	_heat_fill_sb.set_corner_radius_all(4)
+	_heat_bar.add_theme_stylebox_override("background", heat_bg_sb)
+	_heat_bar.add_theme_stylebox_override("fill", _heat_fill_sb)
 	heat_vb.add_child(_heat_bar)
 
 	_powerup_bar = HBoxContainer.new()
@@ -442,7 +486,7 @@ func _build_ui() -> void:
 	var left_hint := _make_pill_panel(Color(0.05, 0.08, 0.16, 0.55), Color(0.75, 0.88, 1.0, 0.3))
 	left_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var lh_lbl := Label.new()
-	lh_lbl.text = "RCS BRAKE"
+	lh_lbl.text = "LEFT: RCS BRAKE"
 	lh_lbl.add_theme_font_size_override("font_size", 12)
 	left_hint.add_child(lh_lbl)
 	_moon_hints.add_child(left_hint)
@@ -455,7 +499,7 @@ func _build_ui() -> void:
 	var right_hint := _make_pill_panel(Color(0.05, 0.08, 0.16, 0.55), Color(1.0, 0.88, 0.55, 0.35))
 	right_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var rh_lbl := Label.new()
-	rh_lbl.text = "RCS THRUST"
+	rh_lbl.text = "RIGHT: RCS THRUST"
 	rh_lbl.add_theme_font_size_override("font_size", 12)
 	right_hint.add_child(rh_lbl)
 	_moon_hints.add_child(right_hint)
@@ -465,7 +509,7 @@ func _build_ui() -> void:
 	_cinema_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_cinema_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_cinema_overlay.add_theme_constant_override("margin_left", 42)
-	_cinema_overlay.add_theme_constant_override("margin_right", 42)
+	_cinema_overlay.add_theme_constant_override("margin_right", 96)
 	_cinema_overlay.add_theme_constant_override("margin_top", 26)
 	_cinema_overlay.add_theme_constant_override("margin_bottom", 34)
 	add_child(_cinema_overlay)
@@ -749,6 +793,42 @@ func _build_ui() -> void:
 		return_to_title_requested.emit()
 	)
 	a2_btns.add_child(a2_title)
+
+	# 5b. Act II Complete Modal (Venus Cleared while Act III is locked)
+	_act_two_complete_overlay = _build_modal_backdrop()
+	add_child(_act_two_complete_overlay)
+	var a2c_card := _make_pill_panel(Color(0.06, 0.09, 0.18, 0.96), Color(0.96, 0.72, 0.40, 0.48))
+	a2c_card.custom_minimum_size = Vector2(400, 0)
+	(_act_two_complete_overlay.get_meta("center") as CenterContainer).add_child(a2c_card)
+	var a2c_vb := VBoxContainer.new()
+	a2c_vb.add_theme_constant_override("separation", 16)
+	a2c_card.add_child(a2c_vb)
+
+	var a2c_lbl := Label.new()
+	a2c_lbl.text = "ACT II COMPLETE"
+	a2c_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	a2c_lbl.add_theme_font_size_override("font_size", 22)
+	a2c_lbl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.46))
+	a2c_vb.add_child(a2c_lbl)
+
+	var a2c_btns := HBoxContainer.new()
+	a2c_btns.alignment = BoxContainer.ALIGNMENT_CENTER
+	a2c_btns.add_theme_constant_override("separation", 10)
+	a2c_vb.add_child(a2c_btns)
+
+	var a2c_chap := _make_action_button("Chapters")
+	a2c_chap.pressed.connect(func():
+		hide_act_two_complete()
+		open_chapters_requested.emit()
+	)
+	a2c_btns.add_child(a2c_chap)
+
+	var a2c_title := _make_action_button("Title")
+	a2c_title.pressed.connect(func():
+		hide_act_two_complete()
+		return_to_title_requested.emit()
+	)
+	a2c_btns.add_child(a2c_title)
 
 	# 6. Act III Finale -> Coming Soon Roadmap (Debug Unlock Path)
 	_act_complete_overlay = _build_modal_backdrop()

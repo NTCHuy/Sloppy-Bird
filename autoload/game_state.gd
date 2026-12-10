@@ -64,10 +64,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func is_planet_unlocked(planet_id: String) -> bool:
-	if planet_id in ["earth", "earth_gale"]:
+	if planet_id in ["earth", "earth_gale", "moon", "mars", "venus"]:
 		return true
-	if planet_id in ["moon", "mars", "venus"]:
-		return act_two_unlocked or debug_unlock_all
 	return debug_unlock_all
 
 
@@ -131,13 +129,14 @@ func start_story_from_beginning() -> void:
 
 
 func continue_story() -> void:
-	if not debug_unlock_all:
-		start_story_from_beginning()
-		return
 	var Planets = load("res://data/planets.gd")
 	var order: Array[String] = Planets.PLAYABLE_ORDER
 	var idx := clampi(story_furthest_chapter - 1, 0, order.size() - 1)
-	current_planet_id = order[idx]
+	var target_id: String = order[idx]
+	while idx > 0 and not is_planet_unlocked(target_id):
+		idx -= 1
+		target_id = order[idx]
+	current_planet_id = target_id
 	launch_mode = LaunchMode.PLAY_CHAPTER
 	suit_state = get_suit_state_for_planet(current_planet_id)
 	checkpoint_at_boss = false
@@ -201,7 +200,7 @@ func set_audio_muted(muted: bool) -> void:
 
 
 func has_saved_story() -> bool:
-	return debug_unlock_all and (story_furthest_chapter > 1 or not completed_planets.is_empty())
+	return story_furthest_chapter > 1 or not completed_planets.is_empty()
 
 
 func save_game() -> void:

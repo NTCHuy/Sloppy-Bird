@@ -58,6 +58,7 @@ func _launch_current_state() -> void:
 	hud.hide_defeat()
 	hud.hide_act_one_complete()
 	hud.hide_act_two_unlocked()
+	hud.hide_act_two_complete()
 	hud.hide_act_three_complete()
 	hud.set_act_one_mode(GameState.is_act_one(GameState.current_planet_id))
 	hud.set_gameplay_pausable(false)
@@ -73,7 +74,7 @@ func _on_cutscene_started(_kind: String, caption: String, subtitle: String, skip
 
 func _on_cutscene_finished(kind: String) -> void:
 	hud.hide_cinema_overlay()
-	if kind in ["prologue", "stage_intro", "reentry_burn", "boss_intro"]:
+	if kind in ["prologue", "stage_intro", "lunar_retro_descent", "reentry_burn", "boss_intro"]:
 		hud.set_gameplay_pausable(true)
 		hud.set_hud_visible(true)
 		hud.show_moon_hints_if_needed(bool(stage.current_planet.get("airless", false)))
@@ -106,6 +107,8 @@ func _on_stage_cleared(planet_id: String, _score: int, has_next: bool) -> void:
 		hud.hide_cinema_overlay()
 		if planet_id == "earth_gale":
 			hud.show_act_two_unlocked()
+		elif planet_id == "venus":
+			hud.show_act_two_complete()
 		elif GameState.is_act_one(planet_id):
 			hud.show_act_one_complete()
 		else:
@@ -126,6 +129,7 @@ func _return_to_title() -> void:
 	hud.hide_defeat()
 	hud.hide_act_one_complete()
 	hud.hide_act_two_unlocked()
+	hud.hide_act_two_complete()
 	hud.hide_act_three_complete()
 	stage.start_title_backdrop()
 	title_screen.show_landing()
@@ -139,5 +143,7 @@ func _open_chapters_from_hud() -> void:
 	hud.hide_defeat()
 	hud.hide_act_one_complete()
 	hud.hide_act_two_unlocked()
+	hud.hide_act_two_complete()
+	hud.hide_act_three_complete()
 	stage.start_title_backdrop()
 	title_screen.open_chapters()

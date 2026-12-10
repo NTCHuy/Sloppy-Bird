@@ -26,8 +26,14 @@
   - `export_presets.cfg` configured for `arm64-v8a` (`Vulkan Mobile`).
   - `.github/workflows/android_apk.yml` pre-imports assets, runs `--check-only`, exports `build/SloppyBird-debug.apk`, and uploads it as a GitHub Actions artifact on push to `main`.
 
+- **Act II — Cradle of Gravity (Playable)**
+  - **Diegetic IASA Visor HUD (`ui/hud.gd`) & Ghost Trajectory Arc (`scenes/world/planet_stage.gd`)**: Active from Chapter 3 onward with `IASA_SUITED` gear (gold-foil poncho, curved visor, RCS thruster pack), displaying Planet Name, Gravity ($g$), Weight (`10 kg` bird), Pressure (`atm`), dynamic Heat bar (cyan → amber → crimson), and a ~`0.43s` 12-dot predictive Ghost Trajectory Arc.
+  - **Chapter 3: Moon (`moon`)**: Vacuum $1.62\text{ m/s}^2$, $0\text{ atm}$ flight with cold-gas RCS nitrogen thruster puffs conserving horizontal momentum, steady tucked vacuum wings, pitch-black starfield with glowing flat-vector Earth overhead, cratered lunar parallax ridges, and faceted lunar basalt spire obstacles.
+  - **Chapter 4: Mars (`mars`)**: Thin $0.006\text{ atm}$ $\text{CO}_2$ ($3.72\text{ m/s}^2$) rhythmic flight with canyon dust gusts, Olympus Mons horizon silhouette, layered rust-red canyon mesas, sandstone mesa obstacles, and the Dust Devil Colossus boss.
+  - **Chapter 5: Venus (`venus`)**: Dense $92\text{ atm}$ ($8.87\text{ m/s}^2$) buoyant drag flight with slow terminal velocity, convective dive-heat buildup in lower layers & cooling in upper cloud strata, golden sulfuric cloud-sea parallax vistas, obsidian sulfuric column obstacles, and the Sulfuric Super-Cell boss.
+  - **3D Interplanetary Launch, Lunar Retro-Descent & Re-Entry Burn (`scenes/cinema/cinema_director.gd`)**: Smooth cubic 3D orbital escape & interplanetary transit with Hold-to-Skip, cold-gas retro-thruster descent onto the Moon, and tapered GLSL compression plasma cone re-entry burns (sunset-orange on Mars, intense white-amber on Venus).
+
 ## Upcoming Roadmap
 
-- **Act II — Cradle of Gravity** (Ch. 3 Moon vacuum RCS, Ch. 4 Mars & Dust Devil Colossus, Ch. 5 Venus & Sulfuric Super-Cell) — physics & prototype hooks ready; narrative/visual polish next.
-- **Act III — Lords of the Storm** (Ch. 6 Jupiter, Ch. 7 Saturn rings & Cryovolcano Geyser, Ch. 8 Uranus & Neptune) — prototype hooks ready.
+- **Act III — Lords of the Storm** (Ch. 6 Jupiter, Ch. 7 Saturn rings & Cryovolcano Geyser, Ch. 8 Uranus & Neptune) — prototype hooks ready behind `F12` debug toggle.
 - **Act IV — The Golden Plaque**, **Act V — The Stellar Graveyard**, **Final Act — Event Horizon** — locked `COMING SOON` roadmap cards.

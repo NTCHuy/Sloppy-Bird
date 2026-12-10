@@ -95,6 +95,12 @@ func configure_for_planet(planet_data: Dictionary, _suit_tier: int = 0) -> void:
 		_plasma_mat.set_shader_parameter("core_color", planet.get("plasma_core", Color(1.0, 0.92, 0.7)))
 		_plasma_mat.set_shader_parameter("edge_color", planet.get("plasma_edge", Color(1.0, 0.42, 0.12)))
 		_plasma_mat.set_shader_parameter("heat_intensity", 0.0)
+	if _ember_particles:
+		var ecol: Color = planet.get("plasma_edge", Color(1.0, 0.62, 0.24))
+		if _ember_particles.draw_pass_1 and _ember_particles.draw_pass_1.material is StandardMaterial3D:
+			(_ember_particles.draw_pass_1.material as StandardMaterial3D).albedo_color = Color(ecol.r, ecol.g, ecol.b, 0.95)
+		if _ember_particles.process_material is ParticleProcessMaterial:
+			(_ember_particles.process_material as ParticleProcessMaterial).color = Color(ecol.r, ecol.g, ecol.b, 0.95)
 
 	_reset_ribbon()
 	hull_changed.emit(current_hull, max_hull)
@@ -225,6 +231,11 @@ func trigger_rcs_counter_thrust() -> void:
 		trigger_flap_or_rcs_up()
 
 
+func fire_retro_rcs_puff() -> void:
+	_emit_rcs_puff(_rcs_up_particles)
+	_emit_rcs_puff(_rcs_brake_particles)
+
+
 func apply_powerup(kind: String) -> void:
 	match kind:
 		"aerogel_shield":
@@ -339,10 +350,15 @@ func _step_planetary_physics(delta: float) -> void:
 		drag_force_n = drag_accel.length() * GameState.BIRD_MASS_KG
 		var wind_damp := 0.35 if gyro_timer > 0.0 else 1.0
 		current_wind = PlanetsData.sample_wind_shear(planet, global_position.y) * wind_damp
-		if str(planet.get("id", "")) == "earth_gale":
+		var pid_phys := str(planet.get("id", ""))
+		if pid_phys == "earth_gale":
 			# Dynamic gale gust surge so players feel the storm pushing against wings
 			var gust := sin(_time * 1.9) * 1.15
 			current_wind += Vector2(-0.8 + gust * 0.65, gust * 0.85)
+		elif pid_phys == "mars":
+			# Thin-CO2 canyon dust-gust eddies
+			var mgust := sin(_time * 1.5) * 0.75
+			current_wind += Vector2(-0.55 + mgust * 0.5, cos(_time * 1.2) * 0.45) * wind_damp
 		velocity += (drag_accel + current_wind) * delta
 		velocity.x = lerpf(velocity.x, cruise + current_wind.x * 0.45, delta * 1.4)
 		if gyro_timer > 0.0:
@@ -369,6 +385,23 @@ func _step_planetary_physics(delta: float) -> void:
 	var ambient_h := float(planet.get("ambient_heat", 0.0))
 	if ambient_h <= 0.001:
 		heat_level = 0.0
+	elif str(planet.get("id", "")) == "venus":
+		# Venus: convective dive-heat buildup in steep dives & lower furnace, rapid cooling in upper clouds
+		var dive_rate := maxf(-velocity.y - 1.5, 0.0) * 0.16
+		var lower_furnace := clampf((-0.5 - global_position.y) / 4.5, 0.0, 1.0) * 0.24
+		var heat_gain := dive_rate + lower_furnace + clampf(drag_force_n / 180.0, 0.0, 0.14)
+		var upper_cool := 0.0
+		if global_position.y > 1.4:
+			upper_cool = 0.36 + clampf((global_position.y - 2.6) * 0.12, 0.0, 0.22)
+		else:
+			upper_cool = 0.08
+		if shield_timer > 0.0:
+			heat_gain *= 0.25
+			upper_cool += 0.28
+		heat_level = clampf(heat_level + (heat_gain - upper_cool) * delta, 0.12, 1.0)
+		if heat_level >= 0.98 and shield_timer <= 0.0:
+			if take_damage(0.6, true):
+				heat_level = 0.58
 	else:
 		var altitude_heat := clampf((0.0 - global_position.y) / 6.0, 0.0, 1.0) * ambient_h * 0.72
 		var drag_heat := clampf(drag_force_n / 135.0, 0.0, 0.45)
@@ -421,14 +454,19 @@ func _update_visual_rig(delta: float) -> void:
 		_rig_root.rotation.z = lerpf(_rig_root.rotation.z, cine_pitch, clampf(delta * 14.0, 0.0, 1.0))
 		_rig_root.rotation.x = lerpf(_rig_root.rotation.x, 0.0, clampf(delta * 8.0, 0.0, 1.0))
 
-	# Snappy flat-vector wing downstroke + natural coastal glide dihedral
+	# Snappy flat-vector wing downstroke + natural coastal glide dihedral (tucked steady in vacuum)
 	_flap_anim = maxf(_flap_anim - delta * 4.0, 0.0)
-	var glide_angle := 0.16 + sin(_time * 3.8) * 0.10
-	if str(planet.get("id", "")) == "earth_gale" and is_gameplay_active:
-		glide_angle += sin(_time * 8.0) * 0.09
-	var flap_stroke := pow(sin(_flap_anim * PI), 0.75) * 1.18 if _flap_anim > 0.0 else 0.0
-	var tuck_angle := -0.52 * clampf(_reentry_heat_override, 0.0, 1.0)
-	var wing_rot := glide_angle - flap_stroke + tuck_angle
+	var is_airless_world := bool(planet.get("airless", false))
+	var wing_rot := 0.0
+	if is_airless_world and _wing_splay_override < 0.0:
+		wing_rot = -0.22 + sin(_time * 1.4) * 0.02
+	else:
+		var glide_angle := 0.16 + sin(_time * 3.8) * 0.10
+		if str(planet.get("id", "")) == "earth_gale" and is_gameplay_active:
+			glide_angle += sin(_time * 8.0) * 0.09
+		var flap_stroke := pow(sin(_flap_anim * PI), 0.75) * 1.18 if _flap_anim > 0.0 else 0.0
+		var tuck_angle := -0.52 * clampf(_reentry_heat_override, 0.0, 1.0)
+		wing_rot = glide_angle - flap_stroke + tuck_angle
 	if _wing_splay_override >= 0.0:
 		if _left_wing_pivot:
 			_left_wing_pivot.rotation.x = lerpf(_left_wing_pivot.rotation.x, 0.12, clampf(delta * 16.0, 0.0, 1.0))
@@ -688,12 +726,15 @@ func _build_procedural_rig() -> void:
 
 	_plasma_shell = MeshInstance3D.new()
 	_plasma_shell.visible = false
-	var pmesh := SphereMesh.new()
-	pmesh.radius = 0.70
-	pmesh.height = 1.40
+	var pmesh := CylinderMesh.new()
+	pmesh.top_radius = 0.06
+	pmesh.bottom_radius = 0.86
+	pmesh.height = 1.95
+	pmesh.radial_segments = 20
+	pmesh.rings = 8
 	_plasma_shell.mesh = pmesh
-	_plasma_shell.scale = Vector3(1.36, 0.98, 1.08)
-	_plasma_shell.position = Vector3(0.14, 0.0, 0.0)
+	_plasma_shell.rotation = Vector3(0.0, 0.0, -PI * 0.5)
+	_plasma_shell.position = Vector3(0.18, 0.0, 0.0)
 	_plasma_mat = ShaderMaterial.new()
 	_plasma_mat.shader = PLASMA_SHADER
 	_plasma_mat.set_shader_parameter("heat_intensity", 0.0)

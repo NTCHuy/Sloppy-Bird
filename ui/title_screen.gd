@@ -52,7 +52,7 @@ func refresh() -> void:
 	if _continue_btn:
 		_continue_btn.visible = GameState.has_saved_story()
 	if _logbook_btn:
-		_logbook_btn.visible = GameState.debug_unlock_all
+		_logbook_btn.visible = true
 	if _chapters_header_tag:
 		_chapters_header_tag.visible = GameState.debug_unlock_all
 	_rebuild_chapters()
@@ -245,10 +245,12 @@ func _add_playable_chapter_card(pid: String, p: Dictionary) -> void:
 	pname.add_theme_color_override("font_color", Color(1.0, 0.97, 0.90))
 	ivb.add_child(pname)
 
-	if GameState.debug_unlock_all:
+	if GameState.debug_unlock_all or not GameState.is_act_one(pid):
 		var g := float(p.get("gravity_m_s2", 9.81))
+		var patm := float(p.get("pressure_atm", 1.0))
+		var p_txt := "0" if patm < 0.0005 else ("%.3f" % patm if patm < 0.1 else "%.1f" % patm)
 		var stats := Label.new()
-		stats.text = "%.2f m/s² · %.3g atm" % [g, float(p.get("pressure_atm", 1.0))]
+		stats.text = "%.2f m/s² · %s atm" % [g, p_txt]
 		stats.add_theme_font_size_override("font_size", 12)
 		stats.add_theme_color_override("font_color", Color(0.76, 0.84, 0.96))
 		ivb.add_child(stats)
@@ -266,8 +268,9 @@ func _add_playable_chapter_card(pid: String, p: Dictionary) -> void:
 				chapter_launch_requested.emit(pid, GameState.LaunchMode.CINEMA_IASA_SEQUENCE)
 			)
 			hb.add_child(cut_btn)
-		elif pid != "earth" and pid != "moon":
-			var reentry_btn := _make_pill_btn("Re-Entry")
+		elif pid != "earth":
+			var entry_lbl := "Descent" if pid == "moon" else "Re-Entry"
+			var reentry_btn := _make_pill_btn(entry_lbl)
 			reentry_btn.pressed.connect(func():
 				chapter_launch_requested.emit(pid, GameState.LaunchMode.CINEMA_REENTRY)
 			)

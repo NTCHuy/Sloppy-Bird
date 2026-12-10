@@ -73,6 +73,15 @@ var _distant_earth: MeshInstance3D
 var _lunar_launchpad: Node3D
 var _space_clouds: Array[Node3D] = []
 var _wind_ribbons: Array[MeshInstance3D] = []
+var _lunar_vista: Node3D
+var _lunar_layers: Array[Dictionary] = []
+var _mars_vista: Node3D
+var _mars_layers: Array[Dictionary] = []
+var _mars_dust_ribbons: Array[MeshInstance3D] = []
+var _mars_dust_particles: GPUParticles3D
+var _venus_vista: Node3D
+var _venus_cloud_layers: Array[Dictionary] = []
+var _venus_haze_particles: GPUParticles3D
 
 # Gameplay entities
 var _obstacles: Array[Dictionary] = []
@@ -153,8 +162,11 @@ func launch_planet(planet_id: String, mode: GameState.LaunchMode) -> void:
 			_lunar_launchpad.visible = false
 			_start_iasa_window_slam_sequence(Vector3(11.5, 0.0, 0.0))
 		GameState.LaunchMode.CINEMA_REENTRY:
-			_lunar_launchpad.visible = false
-			cinema.play_reentry_burn(current_planet)
+			_lunar_launchpad.visible = (planet_id == "moon")
+			if planet_id == "moon":
+				cinema.play_lunar_retro_descent(current_planet)
+			else:
+				cinema.play_reentry_burn(current_planet)
 		GameState.LaunchMode.BOSS_ENCOUNTER:
 			_lunar_launchpad.visible = false
 			if bool(current_planet.get("has_boss", false)):
@@ -166,8 +178,10 @@ func launch_planet(planet_id: String, mode: GameState.LaunchMode) -> void:
 				cinema.play_stage_intro(current_planet)
 		_:
 			_lunar_launchpad.visible = (planet_id == "moon")
-			if GameState.is_act_one(planet_id) or planet_id == "moon":
+			if GameState.is_act_one(planet_id):
 				cinema.play_stage_intro(current_planet)
+			elif planet_id == "moon":
+				cinema.play_lunar_retro_descent(current_planet)
 			else:
 				cinema.play_reentry_burn(current_planet)
 
@@ -231,6 +245,20 @@ func apply_planet_environment(planet_id: String) -> void:
 			if has_rings:
 				var tilt := deg_to_rad(float(current_planet.get("axial_tilt_deg", 26.7)))
 				_ring_mesh.rotation = Vector3(0.32, 0.0, tilt * 0.45)
+		if _lunar_vista:
+			_lunar_vista.visible = (planet_id == "moon")
+		if _mars_vista:
+			_mars_vista.visible = (planet_id == "mars")
+		if _mars_dust_particles:
+			_mars_dust_particles.emitting = (planet_id == "mars")
+		if _venus_vista:
+			_venus_vista.visible = (planet_id == "venus")
+		if _venus_haze_particles:
+			_venus_haze_particles.emitting = (planet_id == "venus")
+		if _planet_mesh and _atmo_mesh:
+			var p_pos := Vector3(4.0, -71.5, -36.0) if planet_id in ["moon", "mars", "venus"] else Vector3(4.0, -68.5, -24.0)
+			_planet_mesh.position = p_pos
+			_atmo_mesh.position = p_pos
 		if _distant_earth:
 			_distant_earth.visible = (planet_id == "moon")
 		if _lunar_launchpad:
@@ -262,6 +290,11 @@ func _apply_graphics_settings() -> void:
 	_apply_ribbon_density(_fg_mist_wisps, mult)
 	if not _space_world.visible:
 		return
+	if _mars_dust_particles:
+		_mars_dust_particles.amount_ratio = mult
+	if _venus_haze_particles:
+		_venus_haze_particles.amount_ratio = mult
+	_apply_ribbon_density(_mars_dust_ribbons, mult)
 	var has_wind := not (current_planet.get("wind_shear_layers", []) as Array).is_empty()
 	if has_wind:
 		_apply_ribbon_density(_wind_ribbons, mult)
@@ -411,7 +444,7 @@ func _begin_boss_encounter() -> void:
 
 func _on_cutscene_finished(kind: String) -> void:
 	match kind:
-		"prologue", "stage_intro", "reentry_burn":
+		"prologue", "stage_intro", "lunar_retro_descent", "reentry_burn":
 			cinema.enter_gameplay_lock()
 			is_running_stage = true
 		"boss_intro":
@@ -472,6 +505,15 @@ func _spawn_obstacle_pair(x_pos: float) -> void:
 
 	if current_planet_id in ["earth", "earth_gale"]:
 		_spawn_earth_coastal_obstacle(x_pos, gap_y, half_gap)
+		return
+	if current_planet_id == "moon":
+		_spawn_lunar_spire_obstacle(x_pos, gap_y, half_gap)
+		return
+	if current_planet_id == "mars":
+		_spawn_mars_canyon_obstacle(x_pos, gap_y, half_gap)
+		return
+	if current_planet_id == "venus":
+		_spawn_venus_sulfuric_obstacle(x_pos, gap_y, half_gap)
 		return
 
 	var pillar_h := 11.0
@@ -819,6 +861,209 @@ func _make_space_pillar(height: float, primary: Color, accent: Color) -> MeshIns
 	mat.emission = accent * 0.18
 	mi.material_override = mat
 	return mi
+
+
+func _spawn_lunar_spire_obstacle(x_pos: float, gap_y: float, half_gap: float) -> void:
+	var floor_y := -6.2
+	var bot_h := maxf((gap_y - half_gap) - floor_y, 1.8)
+	var top_bot_y := gap_y + half_gap
+	var top_h := maxf(8.5 - top_bot_y, 1.8)
+
+	var bot_root := _make_lunar_basalt_spire(bot_h, false)
+	bot_root.position = Vector3(x_pos, floor_y + bot_h * 0.5, 0.0)
+	add_child(bot_root)
+
+	var top_root := _make_lunar_basalt_spire(top_h, true)
+	top_root.position = Vector3(x_pos, top_bot_y + top_h * 0.5, 0.0)
+	add_child(top_root)
+
+	_obstacles.append({
+		"x": x_pos,
+		"gap_y": gap_y,
+		"half_gap": half_gap,
+		"top": top_root,
+		"bot": bot_root,
+		"guide": null,
+		"scored": false,
+	})
+
+
+func _make_lunar_basalt_spire(height: float, inverted: bool) -> Node3D:
+	## Ch. 3 Moon: Faceted dark lunar basalt spires with sunlit silver-white rim facets & crater collar.
+	var root := Node3D.new()
+	var mat_basalt := _make_flat_toon_mat(Color(0.24, 0.26, 0.34), 0.55)
+	var mat_silver := _make_flat_toon_mat(Color(0.72, 0.76, 0.84), 0.65)
+	var mat_rim := _make_unshaded_mat(Color(0.92, 0.95, 1.0))
+
+	var spire := MeshInstance3D.new()
+	var scyl := CylinderMesh.new()
+	scyl.top_radius = 1.24 if inverted else 0.52
+	scyl.bottom_radius = 0.52 if inverted else 1.24
+	scyl.height = height
+	scyl.radial_segments = 6
+	spire.mesh = scyl
+	spire.material_override = mat_basalt
+	root.add_child(spire)
+
+	var facet := MeshInstance3D.new()
+	var fcyl := CylinderMesh.new()
+	fcyl.top_radius = 0.96 if inverted else 0.44
+	fcyl.bottom_radius = 0.44 if inverted else 0.96
+	fcyl.height = height * 0.55
+	fcyl.radial_segments = 5
+	facet.mesh = fcyl
+	facet.position = Vector3(0.0, (-height * 0.20) if inverted else (height * 0.20), 0.08)
+	facet.rotation.y = 0.55
+	facet.material_override = mat_silver
+	root.add_child(facet)
+
+	var cap := MeshInstance3D.new()
+	var cc := CylinderMesh.new()
+	cc.top_radius = 0.58 if inverted else 0.48
+	cc.bottom_radius = 0.48 if inverted else 0.58
+	cc.height = 0.16
+	cc.radial_segments = 6
+	cap.mesh = cc
+	cap.position = Vector3(0.0, (-height * 0.5 + 0.08) if inverted else (height * 0.5 - 0.08), 0.0)
+	cap.material_override = mat_rim
+	root.add_child(cap)
+
+	if not inverted:
+		var collar := MeshInstance3D.new()
+		var col_c := CylinderMesh.new()
+		col_c.top_radius = 1.38
+		col_c.bottom_radius = 1.56
+		col_c.height = 0.26
+		col_c.radial_segments = 10
+		collar.mesh = col_c
+		collar.position = Vector3(0.0, -height * 0.5 + 0.13, 0.0)
+		collar.material_override = mat_silver
+		root.add_child(collar)
+	return root
+
+
+func _spawn_mars_canyon_obstacle(x_pos: float, gap_y: float, half_gap: float) -> void:
+	var floor_y := -6.2
+	var bot_h := maxf((gap_y - half_gap) - floor_y, 1.8)
+	var top_bot_y := gap_y + half_gap
+	var top_h := maxf(8.5 - top_bot_y, 1.8)
+
+	var bot_root := _make_mars_sandstone_pillar(bot_h, false)
+	bot_root.position = Vector3(x_pos, floor_y + bot_h * 0.5, 0.0)
+	add_child(bot_root)
+
+	var top_root := _make_mars_sandstone_pillar(top_h, true)
+	top_root.position = Vector3(x_pos, top_bot_y + top_h * 0.5, 0.0)
+	add_child(top_root)
+
+	_obstacles.append({
+		"x": x_pos,
+		"gap_y": gap_y,
+		"half_gap": half_gap,
+		"top": top_root,
+		"bot": bot_root,
+		"guide": null,
+		"scored": false,
+	})
+
+
+func _make_mars_sandstone_pillar(height: float, inverted: bool) -> Node3D:
+	## Ch. 4 Mars: Stepped rust-red sandstone canyon mesas & strata ledges.
+	var root := Node3D.new()
+	var mat_rust := _make_flat_toon_mat(Color(0.68, 0.27, 0.18), 0.35)
+	var mat_sienna := _make_flat_toon_mat(Color(0.84, 0.42, 0.25), 0.42)
+	var mat_ochre := _make_flat_toon_mat(Color(0.95, 0.68, 0.42), 0.48)
+
+	var mats := [mat_rust, mat_sienna, mat_ochre]
+	var fracs := [0.46, 0.32, 0.22]
+	var cur_y := (-height * 0.5) if not inverted else (height * 0.5)
+	var dir_y := -1.0 if inverted else 1.0
+	for i in range(3):
+		var sh := height * float(fracs[i])
+		var seg := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		var r_wide := 1.44 - float(i) * 0.24
+		var r_narrow := 1.24 - float(i) * 0.22
+		cyl.top_radius = r_wide if inverted else r_narrow
+		cyl.bottom_radius = r_narrow if inverted else r_wide
+		cyl.height = sh + 0.06
+		cyl.radial_segments = 7
+		seg.mesh = cyl
+		seg.position = Vector3(0.0, cur_y + dir_y * sh * 0.5, 0.0)
+		seg.rotation.y = float(i) * 0.35
+		seg.material_override = mats[i]
+		root.add_child(seg)
+		cur_y += dir_y * sh
+	return root
+
+
+func _spawn_venus_sulfuric_obstacle(x_pos: float, gap_y: float, half_gap: float) -> void:
+	var floor_y := -6.2
+	var bot_h := maxf((gap_y - half_gap) - floor_y, 1.8)
+	var top_bot_y := gap_y + half_gap
+	var top_h := maxf(8.5 - top_bot_y, 1.8)
+
+	var bot_root := _make_venus_sulfuric_column(bot_h, false)
+	bot_root.position = Vector3(x_pos, floor_y + bot_h * 0.5, 0.0)
+	add_child(bot_root)
+
+	var top_root := _make_venus_sulfuric_column(top_h, true)
+	top_root.position = Vector3(x_pos, top_bot_y + top_h * 0.5, 0.0)
+	add_child(top_root)
+
+	_obstacles.append({
+		"x": x_pos,
+		"gap_y": gap_y,
+		"half_gap": half_gap,
+		"top": top_root,
+		"bot": bot_root,
+		"guide": null,
+		"scored": false,
+	})
+
+
+func _make_venus_sulfuric_column(height: float, inverted: bool) -> Node3D:
+	## Ch. 5 Venus: Volcanic obsidian needles ringed by glowing golden sulfuric cloud collars.
+	var root := Node3D.new()
+	var mat_obsidian := _make_flat_toon_mat(Color(0.32, 0.16, 0.10), 0.35)
+	var mat_amber := _make_flat_toon_mat(Color(0.94, 0.62, 0.18), 0.55)
+	var mat_glow := _make_unshaded_mat(Color(1.0, 0.86, 0.42, 0.88))
+
+	var core := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 1.15 if inverted else 0.58
+	cyl.bottom_radius = 0.58 if inverted else 1.15
+	cyl.height = height
+	cyl.radial_segments = 8
+	core.mesh = cyl
+	core.material_override = mat_obsidian
+	root.add_child(core)
+
+	for band_i in range(2):
+		var collar := MeshInstance3D.new()
+		var cc := CylinderMesh.new()
+		var r := 0.82 + float(band_i) * 0.24
+		cc.top_radius = r
+		cc.bottom_radius = r * 1.08
+		cc.height = 0.34
+		cc.radial_segments = 10
+		collar.mesh = cc
+		var y_off := (height * 0.26 - float(band_i) * 0.55) if not inverted else (-height * 0.26 + float(band_i) * 0.55)
+		collar.position = Vector3(0.0, y_off, 0.0)
+		collar.material_override = mat_amber if band_i == 0 else mat_glow
+		root.add_child(collar)
+
+	var tip := MeshInstance3D.new()
+	var tc := CylinderMesh.new()
+	tc.top_radius = 0.66
+	tc.bottom_radius = 0.66
+	tc.height = 0.14
+	tc.radial_segments = 10
+	tip.mesh = tc
+	tip.position = Vector3(0.0, (-height * 0.5 + 0.08) if inverted else (height * 0.5 - 0.08), 0.0)
+	tip.material_override = mat_glow
+	root.add_child(tip)
+	return root
 
 
 func _spawn_powerup(x_pos: float) -> void:
@@ -1507,19 +1752,206 @@ func _build_space_planetary_environment() -> void:
 
 	_distant_earth = MeshInstance3D.new()
 	var esph := SphereMesh.new()
-	esph.radius = 6.4
-	esph.height = 12.8
+	esph.radius = 8.8
+	esph.height = 17.6
 	_distant_earth.mesh = esph
-	_distant_earth.position = Vector3(22.0, 12.5, -48.0)
+	_distant_earth.position = Vector3(16.0, 9.8, -46.0)
 	var emat := ShaderMaterial.new()
 	emat.shader = PLANET_SHADER
 	emat.set_shader_parameter("primary_color", Color(0.16, 0.48, 0.82))
 	emat.set_shader_parameter("secondary_color", Color(0.28, 0.62, 0.42))
 	emat.set_shader_parameter("accent_color", Color(0.98, 0.96, 0.90))
-	emat.set_shader_parameter("atmosphere_tint", Color(0.42, 0.78, 1.0))
+	emat.set_shader_parameter("atmosphere_tint", Color(0.42, 0.84, 1.0))
 	emat.set_shader_parameter("cloud_cover", 0.65)
 	_distant_earth.material_override = emat
 	_space_world.add_child(_distant_earth)
+
+	var tile_w := 96.0
+
+	# --- ACT II CH. 3: LUNAR VISTA (Cratered Ridges + Sunlit Regolith) ---
+	_lunar_vista = Node3D.new()
+	_lunar_vista.name = "LunarVista"
+	_lunar_vista.visible = false
+	_space_world.add_child(_lunar_vista)
+
+	var l_floor := MeshInstance3D.new()
+	var lfp := PlaneMesh.new()
+	lfp.size = Vector2(240.0, 110.0)
+	l_floor.mesh = lfp
+	l_floor.position = Vector3(0.0, -6.22, -32.0)
+	l_floor.material_override = _make_unshaded_mat(Color(0.24, 0.26, 0.34))
+	_lunar_vista.add_child(l_floor)
+
+	var lunar_specs := [
+		{"z": -38.0, "y": -6.18, "amp": 6.4, "freq": 0.13, "speed": 0.08, "col": Color(0.26, 0.30, 0.42)},
+		{"z": -18.0, "y": -6.18, "amp": 3.8, "freq": 0.18, "speed": 0.24, "col": Color(0.58, 0.62, 0.72)},
+	]
+	for lspec in lunar_specs:
+		var lmesh := _build_ridge_mesh(tile_w, float(lspec["amp"]), float(lspec["freq"]))
+		var lmat := _make_unshaded_mat(lspec["col"])
+		lmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var ltiles: Array[Node3D] = []
+		for t_idx in range(2):
+			var holder := Node3D.new()
+			holder.position = Vector3((float(t_idx) - 0.5) * tile_w, float(lspec["y"]), float(lspec["z"]))
+			var mi := MeshInstance3D.new()
+			mi.mesh = lmesh
+			mi.material_override = lmat
+			holder.add_child(mi)
+			if float(lspec["z"]) > -25.0:
+				for cx in [-32.0, -10.0, 14.0, 34.0]:
+					var rim := MeshInstance3D.new()
+					var rcyl := CylinderMesh.new()
+					rcyl.top_radius = 2.4
+					rcyl.bottom_radius = 2.9
+					rcyl.height = 0.35
+					rcyl.radial_segments = 12
+					rim.mesh = rcyl
+					rim.position = Vector3(cx, 0.15, 3.2)
+					rim.material_override = _make_unshaded_mat(Color(0.46, 0.49, 0.58))
+					holder.add_child(rim)
+			_lunar_vista.add_child(holder)
+			ltiles.append(holder)
+		_lunar_layers.append({"tiles": ltiles, "width": tile_w, "speed": float(lspec["speed"])})
+
+	# --- ACT II CH. 4: MARS VISTA (Olympus Mons + Layered Rust Canyons + Dust Gusts) ---
+	_mars_vista = Node3D.new()
+	_mars_vista.name = "MarsVista"
+	_mars_vista.visible = false
+	_space_world.add_child(_mars_vista)
+
+	var m_floor := MeshInstance3D.new()
+	var mfp := PlaneMesh.new()
+	mfp.size = Vector2(240.0, 110.0)
+	m_floor.mesh = mfp
+	m_floor.position = Vector3(0.0, -6.22, -32.0)
+	m_floor.material_override = _make_unshaded_mat(Color(0.46, 0.18, 0.14))
+	_mars_vista.add_child(m_floor)
+
+	var olympus := MeshInstance3D.new()
+	olympus.mesh = _build_olympus_mons_mesh(68.0, 12.2)
+	olympus.position = Vector3(14.0, -6.18, -52.0)
+	var oly_mat := _make_unshaded_mat(Color(0.56, 0.24, 0.20))
+	oly_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	olympus.material_override = oly_mat
+	_mars_vista.add_child(olympus)
+
+	var mars_specs := [
+		{"z": -34.0, "y": -6.18, "amp": 5.8, "freq": 0.14, "speed": 0.10, "col": Color(0.64, 0.27, 0.19)},
+		{"z": -16.0, "y": -6.18, "amp": 3.5, "freq": 0.21, "speed": 0.28, "col": Color(0.84, 0.42, 0.26)},
+	]
+	for mspec in mars_specs:
+		var mmesh := _build_ridge_mesh(tile_w, float(mspec["amp"]), float(mspec["freq"]))
+		var mmat := _make_unshaded_mat(mspec["col"])
+		mmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var mtiles: Array[Node3D] = []
+		for t_idx in range(2):
+			var holder := Node3D.new()
+			holder.position = Vector3((float(t_idx) - 0.5) * tile_w, float(mspec["y"]), float(mspec["z"]))
+			var mi := MeshInstance3D.new()
+			mi.mesh = mmesh
+			mi.material_override = mmat
+			holder.add_child(mi)
+			_mars_vista.add_child(holder)
+			mtiles.append(holder)
+		_mars_layers.append({"tiles": mtiles, "width": tile_w, "speed": float(mspec["speed"])})
+
+	var dust_rib_mat := _make_unshaded_mat(Color(0.98, 0.64, 0.40, 0.32))
+	for i in range(8):
+		var dr := MeshInstance3D.new()
+		var dbox := BoxMesh.new()
+		dbox.size = Vector3(_rng.randf_range(4.8, 8.2), 0.055, 0.04)
+		dr.mesh = dbox
+		dr.material_override = dust_rib_mat
+		dr.position = Vector3(_rng.randf_range(-18.0, 24.0), _rng.randf_range(-4.0, 3.8), _rng.randf_range(-3.0, 2.5))
+		_mars_vista.add_child(dr)
+		_mars_dust_ribbons.append(dr)
+
+	_mars_dust_particles = GPUParticles3D.new()
+	_mars_dust_particles.amount = 110
+	_mars_dust_particles.lifetime = 1.15
+	_mars_dust_particles.emitting = false
+	_mars_dust_particles.position = Vector3(12.0, 0.0, 1.0)
+	var mproc := ParticleProcessMaterial.new()
+	mproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	mproc.emission_box_extents = Vector3(14.0, 5.5, 5.0)
+	mproc.direction = Vector3(-1.0, 0.14, 0.0).normalized()
+	mproc.spread = 12.0
+	mproc.initial_velocity_min = 10.0
+	mproc.initial_velocity_max = 16.0
+	mproc.gravity = Vector3(-3.0, -0.5, 0.0)
+	_mars_dust_particles.process_material = mproc
+	var mpsph := SphereMesh.new()
+	mpsph.radius = 0.055
+	mpsph.height = 0.11
+	mpsph.material = _make_unshaded_mat(Color(0.98, 0.62, 0.38, 0.52))
+	_mars_dust_particles.draw_pass_1 = mpsph
+	_mars_vista.add_child(_mars_dust_particles)
+
+	# --- ACT II CH. 5: VENUS VISTA (Amber Sulfuric Cloud Sea + Convective Furnace Deck) ---
+	_venus_vista = Node3D.new()
+	_venus_vista.name = "VenusVista"
+	_venus_vista.visible = false
+	_space_world.add_child(_venus_vista)
+
+	var v_furnace := MeshInstance3D.new()
+	var vfp := PlaneMesh.new()
+	vfp.size = Vector2(240.0, 110.0)
+	v_furnace.mesh = vfp
+	v_furnace.position = Vector3(0.0, -6.16, -32.0)
+	v_furnace.material_override = _make_unshaded_mat(Color(0.92, 0.42, 0.12))
+	_venus_vista.add_child(v_furnace)
+
+	var venus_specs := [
+		{"z": -32.0, "y": -6.12, "amp": 4.2, "freq": 0.20, "speed": 0.12, "col": Color(0.86, 0.52, 0.16)},
+		{"z": -15.0, "y": -6.10, "amp": 2.8, "freq": 0.26, "speed": 0.28, "col": Color(0.98, 0.72, 0.28)},
+	]
+	for vspec in venus_specs:
+		var vmesh := _build_wave_strip_mesh(tile_w, float(vspec["amp"]), float(vspec["freq"]))
+		var vmat := _make_unshaded_mat(vspec["col"])
+		vmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var vtiles: Array[Node3D] = []
+		for t_idx in range(2):
+			var holder := Node3D.new()
+			holder.position = Vector3((float(t_idx) - 0.5) * tile_w, float(vspec["y"]), float(vspec["z"]))
+			var mi := MeshInstance3D.new()
+			mi.mesh = vmesh
+			mi.material_override = vmat
+			holder.add_child(mi)
+			_venus_vista.add_child(holder)
+			vtiles.append(holder)
+		_venus_cloud_layers.append({"tiles": vtiles, "width": tile_w, "speed": float(vspec["speed"])})
+
+	var upper_cool_mat := _make_unshaded_mat(Color(1.0, 0.90, 0.56, 0.48))
+	for i in range(6):
+		var uc := MeshInstance3D.new()
+		var ubox := BoxMesh.new()
+		ubox.size = Vector3(_rng.randf_range(9.0, 15.0), 0.75, 1.2)
+		uc.mesh = ubox
+		uc.material_override = upper_cool_mat
+		uc.position = Vector3(-32.0 + float(i) * 14.0, _rng.randf_range(4.4, 6.2), _rng.randf_range(-24.0, -12.0))
+		_venus_vista.add_child(uc)
+
+	_venus_haze_particles = GPUParticles3D.new()
+	_venus_haze_particles.amount = 90
+	_venus_haze_particles.lifetime = 1.4
+	_venus_haze_particles.emitting = false
+	_venus_haze_particles.position = Vector3(2.0, -4.5, 0.5)
+	var vproc := ParticleProcessMaterial.new()
+	vproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	vproc.emission_box_extents = Vector3(16.0, 1.2, 4.0)
+	vproc.direction = Vector3(-0.35, 1.0, 0.0).normalized()
+	vproc.spread = 18.0
+	vproc.initial_velocity_min = 3.2
+	vproc.initial_velocity_max = 5.4
+	vproc.gravity = Vector3(-1.2, 1.8, 0.0)
+	_venus_haze_particles.process_material = vproc
+	var vpsph := SphereMesh.new()
+	vpsph.radius = 0.075
+	vpsph.height = 0.15
+	vpsph.material = _make_unshaded_mat(Color(1.0, 0.82, 0.36, 0.45))
+	_venus_haze_particles.draw_pass_1 = vpsph
+	_venus_vista.add_child(_venus_haze_particles)
 
 	for i in range(12):
 		var cluster := Node3D.new()
@@ -1566,14 +1998,15 @@ func _build_ghost_trajectory_arc() -> void:
 	var holder := Node3D.new()
 	holder.name = "GhostTrajectoryArc"
 	add_child(holder)
-	for i in range(18):
+	for i in range(12):
 		var dot := MeshInstance3D.new()
 		var sph := SphereMesh.new()
-		var rad := lerpf(0.11, 0.045, float(i) / 17.0)
+		var t := float(i) / 11.0
+		var rad := lerpf(0.095, 0.038, t)
 		sph.radius = rad
 		sph.height = rad * 2.0
 		dot.mesh = sph
-		dot.material_override = _make_unshaded_mat(Color(1.0, 0.96, 0.82, lerpf(0.72, 0.14, float(i) / 17.0)))
+		dot.material_override = _make_unshaded_mat(Color(0.52, 0.96, 1.0, lerpf(0.76, 0.14, t)))
 		dot.visible = false
 		holder.add_child(dot)
 		_ghost_dots.append(dot)
@@ -1588,7 +2021,8 @@ func _update_ghost_trajectory_arc() -> void:
 	if not enabled:
 		_set_ghost_arc_visible(false)
 		return
-	var pts := bird.predict_trajectory_points(_ghost_dots.size(), 0.055)
+	# ~0.43s predictive trajectory arc (12 dots * 0.036s)
+	var pts := bird.predict_trajectory_points(_ghost_dots.size(), 0.036)
 	for i in range(mini(pts.size(), _ghost_dots.size())):
 		_ghost_dots[i].visible = (i >= 1)
 		_ghost_dots[i].global_position = pts[i]
@@ -1683,20 +2117,76 @@ func _start_iasa_window_slam_sequence(fac_pos: Vector3) -> void:
 	cinema.play_iasa_window_slam(fac_pos)
 
 
+func _build_olympus_mons_mesh(width: float, peak_h: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var pts := [
+		Vector2(-width * 0.5, -0.5),
+		Vector2(-width * 0.26, peak_h * 0.42),
+		Vector2(-width * 0.10, peak_h * 0.88),
+		Vector2(-width * 0.04, peak_h),
+		Vector2(width * 0.05, peak_h * 0.96),
+		Vector2(width * 0.12, peak_h * 0.84),
+		Vector2(width * 0.30, peak_h * 0.38),
+		Vector2(width * 0.5, -0.5),
+	]
+	for i in range(pts.size() - 1):
+		var b0 := Vector3(pts[i].x, -0.5, 0.0)
+		var b1 := Vector3(pts[i + 1].x, -0.5, 0.0)
+		var t0 := Vector3(pts[i].x, pts[i].y, 0.0)
+		var t1 := Vector3(pts[i + 1].x, pts[i + 1].y, 0.0)
+		st.set_normal(Vector3(0.0, 0.0, 1.0))
+		st.add_vertex(b0)
+		st.add_vertex(t0)
+		st.add_vertex(t1)
+		st.add_vertex(b0)
+		st.add_vertex(t1)
+		st.add_vertex(b1)
+	return st.commit()
+
+
 func _update_space_parallax(delta: float) -> void:
-	var scroll := maxf(bird.velocity.x, 3.0) * 0.25 if is_running_stage else 1.2
+	var scroll := maxf(bird.velocity.x, 3.0) if is_running_stage else 1.6
+	for layer in _lunar_layers:
+		if _lunar_vista == null or not _lunar_vista.visible:
+			break
+		_scroll_parallax_layer(layer, scroll, delta)
+	for layer in _mars_layers:
+		if _mars_vista == null or not _mars_vista.visible:
+			break
+		_scroll_parallax_layer(layer, scroll, delta)
+	if _mars_vista and _mars_vista.visible:
+		for dr in _mars_dust_ribbons:
+			if dr.visible:
+				dr.position.x -= (scroll * 1.4 + 9.0) * delta
+				if dr.position.x < -24.0:
+					dr.position.x = 26.0
+	for layer in _venus_cloud_layers:
+		if _venus_vista == null or not _venus_vista.visible:
+			break
+		_scroll_parallax_layer(layer, scroll, delta)
 	for cn in _space_clouds:
 		if not cn.visible:
 			continue
-		cn.position.x -= scroll * delta
+		cn.position.x -= scroll * 0.25 * delta
 		if cn.position.x < -36.0:
 			cn.position.x = 38.0
 	for wr in _wind_ribbons:
 		if not wr.visible:
 			continue
-		wr.position.x -= (scroll * 4.5 + 8.0) * delta
+		wr.position.x -= (scroll * 1.15 + 8.0) * delta
 		if wr.position.x < -22.0:
 			wr.position.x = 24.0
+
+
+func _scroll_parallax_layer(layer: Dictionary, scroll_base: float, delta: float) -> void:
+	var tiles: Array = layer["tiles"]
+	var w: float = float(layer["width"])
+	var spd: float = float(layer["speed"])
+	for tile in tiles:
+		tile.position.x -= scroll_base * spd * delta
+		if tile.position.x < -w:
+			tile.position.x += w * 2.0
 
 
 func _make_flat_toon_mat(col: Color, rim_amt: float = 0.4) -> StandardMaterial3D:

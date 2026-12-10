@@ -15,6 +15,7 @@ enum Mode {
 	GAMEPLAY,
 	PROLOGUE,
 	STAGE_INTRO,
+	LUNAR_RETRO_DESCENT,
 	ORBITAL_ESCAPE,
 	INTERPLANETARY_TRANSIT,
 	REENTRY_BURN,
@@ -50,6 +51,7 @@ var _scientists: Array[Node3D] = []
 var _workbench_perch_local: Vector3 = Vector3(4.6, -0.82, -3.4)
 var _slam_start_pos: Vector3 = Vector3.ZERO
 var _cues_fired: Dictionary = {}
+var _reentry_peak: float = 1.25
 var _blend_start_pos: Vector3 = Vector3.ZERO
 var _blend_start_look: Vector3 = Vector3.ZERO
 var _blend_start_fov: float = 46.0
@@ -180,14 +182,15 @@ func play_stage_intro(planet: Dictionary) -> void:
 	else:
 		var g := float(planet.get("gravity_m_s2", 9.81))
 		var p := float(planet.get("pressure_atm", 1.0))
+		var p_txt := "0" if p < 0.0005 else ("%.3f" % p if p < 0.1 else "%.1f" % p)
 		var w := GameState.get_bird_weight_kg(g)
 		cutscene_started.emit(
 			_kind_name,
 			str(planet.get("entry_caption", "")),
-			"CH.%d %s · %.2f m/s² · %.1f kg · %.3g atm" % [
+			"CH.%d %s · %.2f m/s² · %.1f kg · %s atm" % [
 				int(planet.get("chapter", 1)),
 				str(planet.get("name", "")).to_upper(),
-				g, w, p,
+				g, w, p_txt,
 			],
 			true
 		)
@@ -222,6 +225,7 @@ func play_orbital_escape(planet: Dictionary) -> void:
 
 
 func play_interplanetary_transit(next_planet: Dictionary) -> void:
+	_begin_camera_transition(0.75)
 	mode = Mode.INTERPLANETARY_TRANSIT
 	_kind_name = "interplanetary_transit"
 	_elapsed = 0.0
@@ -235,43 +239,75 @@ func play_interplanetary_transit(next_planet: Dictionary) -> void:
 		bird.set_reentry_burn(0.0)
 	var g := float(next_planet.get("gravity_m_s2", 9.81))
 	var p := float(next_planet.get("pressure_atm", 1.0))
+	var p_txt := "0" if p < 0.0005 else ("%.3f" % p if p < 0.1 else "%.1f" % p)
 	var w := GameState.get_bird_weight_kg(g)
 	AudioDirector.play_chime(3, 392.0)
 	cutscene_started.emit(
 		_kind_name,
 		str(next_planet.get("entry_caption", "")),
-		"APPROACHING %s · %.2f m/s² · WEIGHT %.1f kg · %.3g atm" % [
-			str(next_planet.get("name", "")).to_upper(), g, w, p,
+		"APPROACHING %s · %.2f m/s² · WEIGHT %.1f kg · %s atm" % [
+			str(next_planet.get("name", "")).to_upper(), g, w, p_txt,
 		],
 		true
 	)
 
 
+func play_lunar_retro_descent(planet: Dictionary) -> void:
+	_begin_camera_transition(0.65)
+	mode = Mode.LUNAR_RETRO_DESCENT
+	_kind_name = "lunar_retro_descent"
+	_elapsed = 0.0
+	_duration = 3.8
+	_skippable = true
+	_skip_hold = 0.0
+	_cues_fired.clear()
+	if bird:
+		bird.set_cinematic_mode(true)
+		bird.global_position = Vector3(-7.5, 5.4, 0.0)
+		bird.rotation = Vector3(0.0, 0.0, 0.34)
+		bird.set_orbital_boost(false)
+		bird.set_reentry_burn(0.0)
+	var g := float(planet.get("gravity_m_s2", 1.62))
+	var w := GameState.get_bird_weight_kg(g)
+	AudioDirector.play_chime(1, 329.63)
+	cutscene_started.emit(
+		_kind_name,
+		str(planet.get("entry_caption", "No air to hold a wing. Only quiet inertia and cold-gas whispers.")),
+		"LUNAR RETRO-DESCENT · MOON · %.2f m/s² · %.1f kg · 0 atm" % [g, w],
+		true
+	)
+
+
 func play_reentry_burn(planet: Dictionary) -> void:
+	_begin_camera_transition(0.65)
 	mode = Mode.REENTRY_BURN
 	_kind_name = "reentry_burn"
 	_elapsed = 0.0
-	_duration = 4.2
+	_duration = 4.4
 	_skippable = true
 	_skip_hold = 0.0
+	var pid := str(planet.get("id", "mars"))
+	_reentry_peak = 1.38 if pid == "venus" else 1.15
 	if bird:
 		bird.set_cinematic_mode(true)
-		bird.global_position = Vector3(-12.0, 6.2, 0.0)
+		bird.global_position = Vector3(-14.0, 6.6, 0.0)
 		bird.set_orbital_boost(false)
 		bird.set_reentry_burn(0.35)
 	var g := float(planet.get("gravity_m_s2", 9.81))
 	var p := float(planet.get("pressure_atm", 1.0))
+	var p_txt := "0" if p < 0.0005 else ("%.3f" % p if p < 0.1 else "%.1f" % p)
 	cutscene_started.emit(
 		_kind_name,
 		str(planet.get("entry_caption", "Plunging through incandescent upper air...")),
-		"ATMOSPHERIC RE-ENTRY · %s · %.2f m/s² · %.3g atm" % [
-			str(planet.get("name", "")).to_upper(), g, p,
+		"ATMOSPHERIC RE-ENTRY · %s · %.2f m/s² · %s atm" % [
+			str(planet.get("name", "")).to_upper(), g, p_txt,
 		],
 		true
 	)
 
 
 func play_boss_intro(boss_name: String, boss_pos: Vector3) -> void:
+	_begin_camera_transition(0.55)
 	mode = Mode.BOSS_INTRO
 	_kind_name = "boss_intro"
 	_elapsed = 0.0
@@ -291,6 +327,7 @@ func play_boss_intro(boss_name: String, boss_pos: Vector3) -> void:
 
 
 func play_boss_defeat(boss_name: String, boss_pos: Vector3) -> void:
+	_begin_camera_transition(0.65)
 	mode = Mode.BOSS_DEFEAT
 	_kind_name = "boss_defeat"
 	_elapsed = 0.0
@@ -376,6 +413,8 @@ func _process(delta: float) -> void:
 			_process_prologue()
 		Mode.STAGE_INTRO:
 			_process_stage_intro()
+		Mode.LUNAR_RETRO_DESCENT:
+			_process_lunar_retro_descent()
 		Mode.ORBITAL_ESCAPE:
 			_process_orbital_escape(delta)
 		Mode.INTERPLANETARY_TRANSIT:
@@ -478,35 +517,62 @@ func _process_transit(delta: float) -> void:
 	var t := clampf(_elapsed / _duration, 0.0, 1.0)
 	bird.global_position += Vector3(5.2 * delta, sin(t * TAU) * 0.35 * delta, 0.0)
 	bird.rotation.z = 0.05
-	camera.global_position = bird.global_position + Vector3(-4.2, 1.8, 7.6)
-	camera.fov = 50.0
-	camera.look_at(bird.global_position + Vector3(6.0, -1.4, -5.0), Vector3.UP)
+	_apply_camera_pose(
+		bird.global_position + Vector3(-4.2, 1.8, 7.6),
+		bird.global_position + Vector3(6.0, -1.4, -5.0),
+		50.0
+	)
+	if t >= 1.0:
+		_finish_current_cutscene()
+
+
+func _process_lunar_retro_descent() -> void:
+	var t := clampf(_elapsed / _duration, 0.0, 1.0)
+	var k := _ease_in_out_cubic(t)
+	bird.global_position = Vector3(lerpf(-7.5, 0.0, k), lerpf(5.4, 1.0, pow(k, 0.85)), 0.0)
+	bird.rotation.z = lerpf(0.34, 0.0, pow(k, 1.4))
+
+	for i in range(4):
+		var pulse_t := 0.14 + float(i) * 0.20
+		var cue_key := "retro_%d" % i
+		if t >= pulse_t and not _cues_fired.has(cue_key):
+			_cues_fired[cue_key] = true
+			bird.fire_retro_rcs_puff()
+			AudioDirector.play_rcs_puff()
+			_shake_intensity = maxf(_shake_intensity, 0.06)
+
+	var hero_cam := bird.global_position + Vector3(-5.2, -1.0, 7.8)
+	var end_cam := Vector3(bird.global_position.x + GAMEPLAY_CAM_OFFSET.x, GAMEPLAY_CAM_OFFSET.y, GAMEPLAY_CAM_OFFSET.z)
+	var blend := _ease_in_out_cubic(clampf((t - 0.52) / 0.48, 0.0, 1.0))
+	var look_target := (bird.global_position + Vector3(3.2, 1.4, -6.0)).lerp(
+		Vector3(bird.global_position.x + GAMEPLAY_LOOK_OFFSET.x, GAMEPLAY_LOOK_OFFSET.y, 0.0), blend
+	)
+	_apply_camera_pose(hero_cam.lerp(end_cam, blend), look_target, lerpf(54.0, GAMEPLAY_FOV, blend))
+
 	if t >= 1.0:
 		_finish_current_cutscene()
 
 
 func _process_reentry() -> void:
 	var t := clampf(_elapsed / _duration, 0.0, 1.0)
-	var k := _smoothstep(t)
+	var k := _ease_in_out_cubic(t)
 	var plunge_x := lerpf(-14.0, 0.0, k)
-	var plunge_y := lerpf(6.5, 0.8, pow(k, 0.82))
+	var plunge_y := lerpf(6.6, 1.0, pow(k, 0.82))
 	bird.global_position = Vector3(plunge_x, plunge_y, 0.0)
 	bird.rotation.z = lerpf(-0.48, 0.0, pow(t, 1.6))
 
-	var plasma_curve := sin(clampf(t / 0.86, 0.0, 1.0) * PI) * 1.25
+	var plasma_curve := sin(clampf(t / 0.86, 0.0, 1.0) * PI) * _reentry_peak
 	bird.set_reentry_burn(plasma_curve)
-	AudioDirector.set_reentry_intensity(clampf(plasma_curve * 0.85, 0.0, 1.0))
-	_shake_intensity = clampf(plasma_curve * 0.16, 0.0, 0.22)
+	AudioDirector.set_reentry_intensity(clampf(plasma_curve * 0.82, 0.0, 1.0))
+	_shake_intensity = clampf(plasma_curve * 0.16, 0.0, 0.24)
 
 	var hero_cam := bird.global_position + Vector3(5.4, -1.2, 6.4)
 	var end_cam := Vector3(bird.global_position.x + GAMEPLAY_CAM_OFFSET.x, GAMEPLAY_CAM_OFFSET.y, GAMEPLAY_CAM_OFFSET.z)
-	var blend := _smoothstep(clampf((t - 0.55) / 0.45, 0.0, 1.0))
-	camera.global_position = hero_cam.lerp(end_cam, blend)
-	camera.fov = lerpf(58.0, GAMEPLAY_FOV, blend)
+	var blend := _ease_in_out_cubic(clampf((t - 0.55) / 0.45, 0.0, 1.0))
 	var look_target := bird.global_position.lerp(
 		Vector3(bird.global_position.x + GAMEPLAY_LOOK_OFFSET.x, GAMEPLAY_LOOK_OFFSET.y, 0.0), blend
 	)
-	_apply_look_with_shake(look_target)
+	_apply_camera_pose(hero_cam.lerp(end_cam, blend), look_target, lerpf(58.0, GAMEPLAY_FOV, blend))
 
 	if t >= 1.0:
 		bird.set_reentry_burn(0.0)
@@ -519,27 +585,21 @@ func _process_boss_intro() -> void:
 	var hero_pos := boss_focus_pos + Vector3(-5.5, 2.6, 11.5)
 	var end_pos := Vector3(bird.global_position.x + GAMEPLAY_CAM_OFFSET.x, GAMEPLAY_CAM_OFFSET.y, GAMEPLAY_CAM_OFFSET.z)
 	if t < 0.62:
-		var a := _smoothstep(t / 0.62)
-		camera.global_position = end_pos.lerp(hero_pos, a)
-		camera.fov = lerpf(GAMEPLAY_FOV, 54.0, a)
-		_apply_look_with_shake(bird.global_position.lerp(boss_focus_pos, a))
+		var a := _ease_in_out_cubic(t / 0.62)
+		_apply_camera_pose(end_pos.lerp(hero_pos, a), bird.global_position.lerp(boss_focus_pos, a), lerpf(GAMEPLAY_FOV, 54.0, a))
 	else:
-		var b := _smoothstep((t - 0.62) / 0.38)
-		camera.global_position = hero_pos.lerp(end_pos, b)
-		camera.fov = lerpf(54.0, GAMEPLAY_FOV, b)
+		var b := _ease_in_out_cubic((t - 0.62) / 0.38)
 		var play_look := Vector3(bird.global_position.x + GAMEPLAY_LOOK_OFFSET.x, GAMEPLAY_LOOK_OFFSET.y, 0.0)
-		_apply_look_with_shake(boss_focus_pos.lerp(play_look, b))
+		_apply_camera_pose(hero_pos.lerp(end_pos, b), boss_focus_pos.lerp(play_look, b), lerpf(54.0, GAMEPLAY_FOV, b))
 	if t >= 1.0:
 		_finish_current_cutscene()
 
 
 func _process_boss_defeat() -> void:
 	var t := clampf(_elapsed / _duration, 0.0, 1.0)
-	var k := _smoothstep(t)
+	var k := _ease_in_out_cubic(t)
 	var sweep_pos := boss_focus_pos + Vector3(-4.0 - k * 4.0, 2.2 + k * 2.0, 12.5 + k * 3.0)
-	camera.global_position = camera.global_position.lerp(sweep_pos, 0.08)
-	camera.fov = lerpf(camera.fov, 54.0, 0.06)
-	camera.look_at(boss_focus_pos, Vector3.UP)
+	_apply_camera_pose(sweep_pos, boss_focus_pos, lerpf(GAMEPLAY_FOV, 54.0, k))
 	if t >= 1.0:
 		_finish_current_cutscene()
 
