@@ -10,12 +10,14 @@ signal skip_progress_changed(progress: float)
 signal cutscene_finished(kind: String)
 signal visor_hud_boot_triggered
 signal act_title_card_requested(roman: String, title: String, badge_text: String)
+signal freeplay_intro_env_updated(sky_top: Color, sky_mid: Color, sky_horizon: Color, ground_col: Color, sun_dir: Vector3, sun_energy: float, show_backdrop: bool)
 
 enum Mode {
 	TITLE_ORBIT,
 	GAMEPLAY,
 	PROLOGUE,
 	STAGE_INTRO,
+	FREEPLAY_INTRO,
 	LUNAR_RETRO_DESCENT,
 	ORBITAL_ESCAPE,
 	INTERPLANETARY_TRANSIT,
@@ -66,6 +68,20 @@ var _transition_blend: float = 1.0
 var _transition_tween: Tween
 var _rng := RandomNumberGenerator.new()
 
+# Earth Freeplay 4-Beat 3D Cinematic Intro set (built lazily, pooled/reused)
+var _fp_intro_root: Node3D
+var _fp_billboard: Node3D
+var _fp_egg_top: Node3D
+var _fp_egg_bot: Node3D
+var _fp_nest_shadow: MeshInstance3D
+var _fp_intro_rotors: Array[Node3D] = []
+var _fp_summer_beams: Node3D
+var _fp_spring_particles: GPUParticles3D
+var _fp_autumn_particles: GPUParticles3D
+var _fp_winter_particles: GPUParticles3D
+var _fp_intro_skipped: bool = false
+var _fp_last_flap_time: float = -1.0
+
 const GAMEPLAY_CAM_OFFSET := Vector3(4.6, 0.35, 16.2)
 const GAMEPLAY_LOOK_OFFSET := Vector3(4.6, 0.25, 0.0)
 const GAMEPLAY_FOV := 46.0
@@ -87,7 +103,9 @@ func set_title_orbit() -> void:
 	_shake_intensity = 0.0
 	_skippable = false
 	_skip_hold = 0.0
+	hide_freeplay_intro(false)
 	if bird:
+		bird.set_growth_stage(1.0)
 		bird.set_cinematic_mode(true)
 		bird.apply_suit_state(GameState.SuitState.BARE)
 		bird.set_reentry_burn(0.0)
@@ -97,13 +115,19 @@ func set_title_orbit() -> void:
 	AudioDirector.set_reentry_intensity(0.0)
 
 
-func enter_gameplay_lock() -> void:
-	_begin_camera_transition(0.65)
+func enter_gameplay_lock(instant: bool = false) -> void:
+	if instant:
+		if _transition_tween and _transition_tween.is_valid():
+			_transition_tween.kill()
+		_transition_blend = 1.0
+	else:
+		_begin_camera_transition(0.65)
 	mode = Mode.GAMEPLAY
 	_shake_intensity = 0.0
 	_skippable = false
 	_skip_hold = 0.0
 	if bird:
+		bird.set_growth_stage(1.0)
 		bird.set_reentry_burn(0.0)
 		bird.set_orbital_boost(false)
 		bird.set_vacuum_trail_mode(false)
@@ -523,6 +547,8 @@ func _process(delta: float) -> void:
 		var p := clampf(_skip_hold / 0.65, 0.0, 1.0)
 		skip_progress_changed.emit(p)
 		if p >= 1.0:
+			if mode == Mode.FREEPLAY_INTRO:
+				_fp_intro_skipped = true
 			_finish_current_cutscene()
 			return
 
@@ -535,6 +561,8 @@ func _process(delta: float) -> void:
 			_process_prologue()
 		Mode.STAGE_INTRO:
 			_process_stage_intro()
+		Mode.FREEPLAY_INTRO:
+			_process_freeplay_intro(delta)
 		Mode.LUNAR_RETRO_DESCENT:
 			_process_lunar_retro_descent()
 		Mode.ORBITAL_ESCAPE:
@@ -1018,10 +1046,24 @@ func _finish_current_cutscene() -> void:
 	skip_progress_changed.emit(0.0)
 	if bird:
 		bird.clear_cutscene_pose()
+		bird.set_growth_stage(1.0)
 		bird.set_reentry_burn(0.0)
 		bird.set_orbital_boost(false)
 		bird.set_vacuum_trail_mode(false)
 		bird.apply_suit_state(GameState.get_suit_state_for_planet(str(bird.planet.get("id", "earth"))))
+		if finished_kind == "freeplay_intro":
+			bird.global_position = Vector3(0.0, 1.0, 0.0)
+			bird.rotation = Vector3.ZERO
+			bird.velocity = Vector2(float(bird.planet.get("cruise_speed", 7.8)), 0.0)
+			bird.effective_scroll_speed = float(bird.planet.get("cruise_speed", 7.8))
+			bird.set_trail_enabled(true)
+			hide_freeplay_intro(true)
+			if camera:
+				var end_cam := Vector3(GAMEPLAY_CAM_OFFSET.x, clampf(1.0 * 0.18 + GAMEPLAY_CAM_OFFSET.y, -1.0, 1.5), GAMEPLAY_CAM_OFFSET.z)
+				var end_look := Vector3(GAMEPLAY_LOOK_OFFSET.x, clampf(1.0 * 0.14 + GAMEPLAY_LOOK_OFFSET.y, -1.0, 1.4), 0.0)
+				camera.global_position = end_cam
+				camera.fov = GAMEPLAY_FOV
+				camera.look_at(end_look, Vector3.UP)
 		if finished_kind in ["iasa_climax", "iasa_suiting_up"]:
 			bird.apply_suit_state(GameState.SuitState.IASA_SUITED)
 			if is_instance_valid(_feather_smudge):
@@ -1530,6 +1572,984 @@ func _make_flat_vector_scientist(
 		arms.append(pivot)
 	root.set_meta("arms", arms)
 	return root
+
+
+func play_freeplay_intro() -> void:
+	_ensure_freeplay_intro_set()
+	if _transition_tween and _transition_tween.is_valid():
+		_transition_tween.kill()
+	_transition_blend = 1.0
+	mode = Mode.FREEPLAY_INTRO
+	_kind_name = "freeplay_intro"
+	_elapsed = 0.0
+	_duration = 19.6
+	_skippable = true
+	_skip_hold = 0.0
+	_fp_intro_skipped = false
+	_fp_last_flap_time = -1.0
+	_cues_fired.clear()
+
+	if _fp_intro_root:
+		_fp_intro_root.visible = true
+	if _fp_billboard:
+		_fp_billboard.visible = true
+	if _fp_egg_top:
+		_fp_egg_top.position = Vector3(0.0, 0.42, 0.0)
+		_fp_egg_top.rotation = Vector3.ZERO
+		_fp_egg_top.visible = true
+	if _fp_egg_bot:
+		_fp_egg_bot.position = Vector3(0.0, 0.16, 0.0)
+		_fp_egg_bot.rotation = Vector3.ZERO
+		_fp_egg_bot.visible = true
+	if _fp_spring_particles:
+		_fp_spring_particles.emitting = false
+	if _fp_autumn_particles:
+		_fp_autumn_particles.emitting = false
+	if _fp_winter_particles:
+		_fp_winter_particles.emitting = false
+	if _fp_summer_beams:
+		_fp_summer_beams.visible = false
+
+	var pmult: float = SettingsManager.particle_density
+	for em in [_fp_spring_particles, _fp_autumn_particles, _fp_winter_particles]:
+		if em:
+			em.amount_ratio = pmult
+
+	if bird:
+		bird.set_cinematic_mode(true)
+		bird.clear_cutscene_pose()
+		GameState.set_suit_state(GameState.SuitState.BARE)
+		bird.apply_suit_state(GameState.SuitState.BARE)
+		bird.set_orbital_boost(false)
+		bird.set_reentry_burn(0.0)
+		bird.set_vacuum_trail_mode(false)
+		bird.set_trail_enabled(false)
+		bird.effective_scroll_speed = 0.0
+		bird.set_growth_stage(0.0)
+		bird.global_position = Vector3(-102.0, 2.38, -5.0)
+		bird.rotation = Vector3.ZERO
+
+	cutscene_started.emit(_kind_name, "", "", true)
+
+
+func hide_freeplay_intro(keep_billboard: bool = false) -> void:
+	if _fp_intro_root and is_instance_valid(_fp_intro_root):
+		_fp_intro_root.visible = false
+	if _fp_spring_particles and is_instance_valid(_fp_spring_particles):
+		_fp_spring_particles.emitting = false
+	if _fp_autumn_particles and is_instance_valid(_fp_autumn_particles):
+		_fp_autumn_particles.emitting = false
+	if _fp_winter_particles and is_instance_valid(_fp_winter_particles):
+		_fp_winter_particles.emitting = false
+	if _fp_billboard and is_instance_valid(_fp_billboard):
+		_fp_billboard.visible = keep_billboard
+
+
+func show_freeplay_billboard() -> void:
+	_ensure_freeplay_intro_set()
+	if _fp_billboard and is_instance_valid(_fp_billboard):
+		_fp_billboard.visible = true
+
+
+func was_freeplay_intro_skipped() -> bool:
+	return _fp_intro_skipped
+
+
+func _process_freeplay_intro(delta: float) -> void:
+	var t := _elapsed
+	for rotor in _fp_intro_rotors:
+		if is_instance_valid(rotor):
+			rotor.rotation.z -= delta * 2.8
+
+	# --- BEAT 1 (0.0 - 5.2s): Hatching & Time-Lapse Growth on Sunlit Cliff Nest ---
+	if t < 5.2:
+		var nest_origin := Vector3(-102.0, 2.25, -5.0)
+		bird.set_trail_enabled(false)
+		bird.effective_scroll_speed = 0.0
+
+		if t < 0.85:
+			# Stylized geometric egg wobbling gently before cracking
+			var wob := sin(t * 24.0) * 0.14 * clampf(t / 0.55, 0.2, 1.0)
+			if _fp_egg_top:
+				_fp_egg_top.position = Vector3(0.0, 0.42, 0.0)
+				_fp_egg_top.rotation = Vector3(0.0, 0.0, wob)
+			if _fp_egg_bot:
+				_fp_egg_bot.rotation = Vector3(0.0, 0.0, wob * 0.7)
+			bird.set_growth_stage(0.0)
+			bird.global_position = nest_origin + Vector3(0.0, -0.05, 0.0)
+			bird.rotation = Vector3.ZERO
+			if t >= 0.52 and not _cues_fired.has("fp_crack1"):
+				_cues_fired["fp_crack1"] = true
+				AudioDirector.play_egg_crack()
+			var k0 := _smoothstep(t / 0.85)
+			_apply_camera_pose(
+				nest_origin + Vector3(lerpf(2.8, 2.0, k0), lerpf(1.45, 1.05, k0), lerpf(3.4, 2.6, k0)),
+				nest_origin + Vector3(0.0, 0.36, 0.0),
+				lerpf(48.0, 42.0, k0)
+			)
+			freeplay_intro_env_updated.emit(
+				Color(0.20, 0.46, 0.78), Color(0.58, 0.78, 0.90), Color(1.0, 0.78, 0.48),
+				Color(0.10, 0.48, 0.70), Vector3(-0.62, 0.34, -0.71).normalized(), 1.85, false
+			)
+		elif t < 1.55:
+			# Egg cracks open & baby Sloppy Bird hatches with joyful chirps
+			var hk := _ease_in_out_cubic((t - 0.85) / 0.70)
+			if not _cues_fired.has("fp_hatch"):
+				_cues_fired["fp_hatch"] = true
+				AudioDirector.play_egg_crack()
+				AudioDirector.play_baby_chirp(1.22)
+				bird.trigger_visual_flap(false)
+			if t >= 1.24 and not _cues_fired.has("fp_chirp2"):
+				_cues_fired["fp_chirp2"] = true
+				AudioDirector.play_baby_chirp(1.30)
+			if _fp_egg_top:
+				_fp_egg_top.position = Vector3(lerpf(0.0, -0.68, hk), 0.42 + sin(hk * PI) * 0.72 - hk * 0.38, lerpf(0.0, -0.34, hk))
+				_fp_egg_top.rotation = Vector3(hk * 0.65, 0.0, lerpf(0.0, 1.48, hk))
+			if _fp_egg_bot:
+				_fp_egg_bot.rotation = Vector3(0.0, 0.0, lerpf(0.0, -0.18, hk))
+			bird.set_growth_stage(0.0)
+			var pop_y := sin(hk * PI) * 0.56 + hk * 0.30
+			bird.global_position = nest_origin + Vector3(lerpf(0.0, 0.14, hk), pop_y, 0.0)
+			bird.rotation = Vector3(0.0, sin(hk * TAU) * 0.25, 0.0)
+			_apply_camera_pose(
+				nest_origin + Vector3(lerpf(2.0, 1.75, hk), lerpf(1.05, 0.95, hk), lerpf(2.6, 2.35, hk)),
+				nest_origin + Vector3(0.12, 0.42, 0.0),
+				42.0
+			)
+			freeplay_intro_env_updated.emit(
+				Color(0.18, 0.48, 0.82), Color(0.54, 0.80, 0.92), Color(1.0, 0.80, 0.50),
+				Color(0.10, 0.50, 0.72), Vector3(-0.48, 0.42, -0.77).normalized(), 1.92, false
+			)
+		else:
+			# Time-lapse growth: sun sweeps rapidly across the nest while chick hops & morphs into adult
+			var gk := clampf((t - 1.55) / 3.20, 0.0, 1.0)
+			var grow_t := _smoothstep(gk)
+			bird.set_growth_stage(grow_t)
+
+			if t >= 2.25 and not _cues_fired.has("fp_chirp3"):
+				_cues_fired["fp_chirp3"] = true
+				AudioDirector.play_baby_chirp(1.08)
+			if t >= 3.25 and not _cues_fired.has("fp_grow_flap"):
+				_cues_fired["fp_grow_flap"] = true
+				bird.trigger_visual_flap(true)
+			if t >= 4.78 and not _cues_fired.has("fp_leap"):
+				_cues_fired["fp_leap"] = true
+				AudioDirector.play_chime(4, 392.0)
+				bird.trigger_visual_flap(true)
+
+			# Rapid day-cycle sunlight sweep across the cliff & nest shadow
+			var cycle := gk * TAU * 2.25
+			var sun_x := cos(cycle) * 0.82
+			var sun_y := 0.26 + absf(sin(cycle)) * 0.58
+			var sun_dir := Vector3(sun_x, sun_y, -0.68).normalized()
+			var warm_day := 0.5 + 0.5 * sin(cycle)
+			var tl_top := Color(0.14, 0.34, 0.68).lerp(Color(0.24, 0.56, 0.90), warm_day)
+			var tl_mid := Color(0.46, 0.62, 0.82).lerp(Color(0.56, 0.84, 0.95), warm_day)
+			var tl_hor := Color(1.0, 0.58, 0.38).lerp(Color(1.0, 0.86, 0.58), warm_day)
+			if _fp_nest_shadow:
+				_fp_nest_shadow.position = Vector3(-sun_x * 0.65, 0.09, 0.24 + sin(cycle) * 0.20)
+				_fp_nest_shadow.scale = Vector3(1.0 + absf(sun_x) * 0.65, 1.0, 0.88)
+
+			# Chick hops & walks around the nest then strides confidently to the cliff ledge
+			var walk_x := lerpf(0.15, 2.85, _ease_in_out_cubic(gk))
+			var walk_z := sin(gk * TAU * 1.5) * 0.52 * (1.0 - gk * 0.85)
+			var hop_freq := lerpf(13.0, 6.5, gk)
+			var hop_y := absf(sin((t - 1.55) * hop_freq)) * lerpf(0.26, 0.08, gk)
+			var crouch := 0.0
+			if t >= 4.75:
+				var lk := clampf((t - 4.75) / 0.45, 0.0, 1.0)
+				walk_x = lerpf(2.85, 5.2, _ease_in_out_cubic(lk))
+				hop_y = -0.14 * sin(minf(lk * 2.2, 1.0) * PI) + maxf(lk - 0.35, 0.0) * 1.45
+				crouch = lk
+			bird.global_position = nest_origin + Vector3(walk_x, 0.28 + hop_y, walk_z)
+			var yaw := atan2(-cos(gk * TAU * 1.5) * 0.38 * (1.0 - gk), 1.0)
+			bird.rotation = Vector3(0.0, yaw, lerpf(0.0, 0.22, crouch))
+
+			var orbit_ang := lerpf(0.55, -0.42, _ease_in_out_cubic(clampf((t - 1.55) / 3.65, 0.0, 1.0)))
+			var cam_r := lerpf(2.9, 4.4, gk)
+			var cam_pos := bird.global_position + Vector3(sin(orbit_ang) * cam_r, lerpf(0.95, 1.35, gk), cos(orbit_ang) * cam_r)
+			_apply_camera_pose(cam_pos, bird.global_position + Vector3(0.45, 0.22, 0.0), lerpf(42.0, 50.0, gk))
+			freeplay_intro_env_updated.emit(tl_top, tl_mid, tl_hor, Color(0.10, 0.50, 0.72), sun_dir, lerpf(1.55, 2.15, warm_day), false)
+
+	# --- BEAT 2 (5.2 - 10.4s): First Flight & Complex 3D City Canyon ---
+	elif t < 10.4:
+		var k2 := clampf((t - 5.2) / 5.2, 0.0, 1.0)
+		bird.set_growth_stage(1.0)
+		bird.set_trail_enabled(true)
+		bird.effective_scroll_speed = 11.8
+
+		if t - _fp_last_flap_time >= 0.72:
+			_fp_last_flap_time = t
+			bird.trigger_visual_flap(true)
+		if t >= 6.4 and not _cues_fired.has("fp_city_chime"):
+			_cues_fired["fp_city_chime"] = true
+			AudioDirector.play_chime(2, 440.0)
+
+		# Smooth 3D weaving path through the skyscraper canyon & glass sky-bridges
+		var bx := lerpf(-96.8, -44.0, k2)
+		var bz := sin(k2 * TAU * 1.65) * 3.15 * sin(clampf(k2 * 3.2, 0.0, 1.0) * PI * 0.5)
+		var by := 2.95 + sin(k2 * TAU * 2.1 + 0.5) * 1.25 - cos(k2 * PI) * 0.45
+		var dz_dt := cos(k2 * TAU * 1.65) * 3.15 * TAU * 1.65 / 5.2
+		var dy_dt := cos(k2 * TAU * 2.1 + 0.5) * 1.25 * TAU * 2.1 / 5.2
+		bird.global_position = Vector3(bx, by, bz)
+		bird.rotation = Vector3(
+			clampf(dz_dt * 0.065, -0.52, 0.52),
+			clampf(-dz_dt * 0.032, -0.35, 0.35),
+			clampf(dy_dt * 0.055, -0.32, 0.36)
+		)
+
+		# Sweeping 3D tracking camera showcasing canyon height & glass bridges
+		var cam_side := sin(k2 * PI * 1.35) * 2.2
+		var cam_pos := bird.global_position + Vector3(-5.8 + sin(k2 * PI) * 1.1, 1.15 - cos(k2 * PI * 1.4) * 0.75, 2.8 + cam_side)
+		var cam_look := bird.global_position + Vector3(7.5, -0.15, -bz * 0.35)
+		_apply_camera_pose(cam_pos, cam_look, lerpf(50.0, 58.0, sin(k2 * PI)))
+		freeplay_intro_env_updated.emit(
+			Color(0.12, 0.28, 0.58), Color(0.42, 0.60, 0.84), Color(1.0, 0.68, 0.44),
+			Color(0.12, 0.18, 0.28), Vector3(0.55, 0.32, -0.77).normalized(), 2.05, false
+		)
+
+	# --- BEAT 3 (10.4 - 16.0s): Time-Lapse Across All Biomes & Four Seasons ---
+	elif t < 16.0:
+		var k3 := clampf((t - 10.4) / 5.6, 0.0, 1.0)
+		bird.set_growth_stage(1.0)
+		bird.set_trail_enabled(true)
+		bird.effective_scroll_speed = 16.0
+
+		if t - _fp_last_flap_time >= 0.56:
+			_fp_last_flap_time = t
+			bird.trigger_visual_flap(true)
+
+		var bx := lerpf(-44.0, -8.0, k3)
+		var bz := sin(k3 * TAU * 1.8) * 2.1 * (1.0 - k3 * 0.72)
+		var by := 2.4 + sin(k3 * TAU * 2.2) * 0.95
+		bird.global_position = Vector3(bx, by, bz)
+		bird.rotation = Vector3(
+			clampf(cos(k3 * TAU * 1.8) * 0.34 * (1.0 - k3 * 0.6), -0.40, 0.40),
+			clampf(-cos(k3 * TAU * 1.8) * 0.16, -0.25, 0.25),
+			clampf(cos(k3 * TAU * 2.2) * 0.20, -0.28, 0.28)
+		)
+
+		# Keep active seasonal particles anchored around the bird's flight corridor
+		var season_pos := bird.global_position + Vector3(5.5, 1.8, 0.0)
+		if _fp_spring_particles:
+			_fp_spring_particles.global_position = season_pos
+			_fp_spring_particles.emitting = (k3 < 0.28)
+		if _fp_summer_beams:
+			_fp_summer_beams.visible = (k3 >= 0.22 and k3 < 0.54)
+		if _fp_autumn_particles:
+			_fp_autumn_particles.global_position = season_pos
+			_fp_autumn_particles.emitting = (k3 >= 0.46 and k3 < 0.78)
+		if _fp_winter_particles:
+			_fp_winter_particles.global_position = season_pos
+			_fp_winter_particles.emitting = (k3 >= 0.72)
+
+		# Smoothly cycle sky & lighting across Spring -> Summer -> Autumn -> Winter
+		var s_top: Color
+		var s_mid: Color
+		var s_hor: Color
+		var s_gnd: Color
+		var s_sun: Vector3
+		var s_en: float = 1.95
+		if k3 < 0.25:
+			# Spring: pastel blush & sky blue
+			var sk := _smoothstep(k3 / 0.25)
+			s_top = Color(0.24, 0.52, 0.84).lerp(Color(0.28, 0.60, 0.90), sk)
+			s_mid = Color(0.76, 0.80, 0.92).lerp(Color(0.95, 0.82, 0.88), sk)
+			s_hor = Color(1.0, 0.80, 0.82).lerp(Color(1.0, 0.88, 0.78), sk)
+			s_gnd = Color(0.24, 0.56, 0.34)
+			s_sun = Vector3(0.42, 0.46, -0.78).normalized()
+		elif k3 < 0.50:
+			# Summer: vivid cerulean & golden sunbeams
+			var sk := _smoothstep((k3 - 0.25) / 0.25)
+			s_top = Color(0.28, 0.60, 0.90).lerp(Color(0.10, 0.48, 0.88), sk)
+			s_mid = Color(0.95, 0.82, 0.88).lerp(Color(0.42, 0.82, 0.96), sk)
+			s_hor = Color(1.0, 0.88, 0.78).lerp(Color(1.0, 0.92, 0.58), sk)
+			s_gnd = Color(0.14, 0.48, 0.26)
+			s_sun = Vector3(0.28, 0.64, -0.72).normalized()
+			s_en = 2.25
+		elif k3 < 0.75:
+			# Autumn: rich amber/crimson foliage & warm golden sunset
+			var sk := _smoothstep((k3 - 0.50) / 0.25)
+			s_top = Color(0.10, 0.48, 0.88).lerp(Color(0.24, 0.24, 0.52), sk)
+			s_mid = Color(0.42, 0.82, 0.96).lerp(Color(0.86, 0.46, 0.34), sk)
+			s_hor = Color(1.0, 0.92, 0.58).lerp(Color(1.0, 0.60, 0.28), sk)
+			s_gnd = Color(0.46, 0.22, 0.14)
+			s_sun = Vector3(0.62, 0.24, -0.75).normalized()
+			s_en = 1.85
+		else:
+			# Winter: crisp frost-indigo & gentle snowfall
+			var sk := _smoothstep((k3 - 0.75) / 0.25)
+			s_top = Color(0.24, 0.24, 0.52).lerp(Color(0.14, 0.26, 0.50), sk)
+			s_mid = Color(0.86, 0.46, 0.34).lerp(Color(0.56, 0.74, 0.88), sk)
+			s_hor = Color(1.0, 0.60, 0.28).lerp(Color(0.88, 0.95, 1.0), sk)
+			s_gnd = Color(0.76, 0.84, 0.92)
+			s_sun = Vector3(0.44, 0.34, -0.83).normalized()
+			s_en = 1.75
+
+		if k3 >= 0.50 and not _cues_fired.has("fp_autumn_chime"):
+			_cues_fired["fp_autumn_chime"] = true
+			AudioDirector.play_chime(3, 392.0)
+		if k3 >= 0.75 and not _cues_fired.has("fp_winter_chime"):
+			_cues_fired["fp_winter_chime"] = true
+			AudioDirector.play_chime(5, 329.63)
+
+		var sweep_z := lerpf(4.8, 3.6, k3) + sin(k3 * PI * 2.0) * 1.6
+		var cam_pos := bird.global_position + Vector3(-5.2, 1.45 + cos(k3 * PI * 2.0) * 0.45, sweep_z)
+		_apply_camera_pose(cam_pos, bird.global_position + Vector3(8.5, -0.1, 0.0), lerpf(56.0, 52.0, k3))
+		freeplay_intro_env_updated.emit(s_top, s_mid, s_hor, s_gnd, s_sun, s_en, k3 >= 0.86)
+
+	# --- BEAT 4 (16.0 - 19.6s): Emerging from Winter Clouds -> Flappy Bird Billboard -> Seamless 3D-to-2D Arc ---
+	else:
+		var k4 := clampf((t - 16.0) / 3.6, 0.0, 1.0)
+		bird.set_growth_stage(1.0)
+		bird.set_trail_enabled(true)
+		bird.effective_scroll_speed = lerpf(12.0, float(bird.planet.get("cruise_speed", 7.8)), k4)
+		if _fp_spring_particles:
+			_fp_spring_particles.emitting = false
+		if _fp_autumn_particles:
+			_fp_autumn_particles.emitting = false
+		if _fp_winter_particles:
+			_fp_winter_particles.emitting = (k4 < 0.22)
+		if _fp_summer_beams:
+			_fp_summer_beams.visible = false
+
+		if t - _fp_last_flap_time >= 0.68:
+			_fp_last_flap_time = t
+			bird.trigger_visual_flap(true)
+		if k4 >= 0.25 and not _cues_fired.has("fp_billboard_chime"):
+			_cues_fired["fp_billboard_chime"] = true
+			AudioDirector.play_chime(4, 440.0)
+
+		# Smoothly converge bird onto Z = 0 lane at (0.0, 1.0, 0.0)
+		var pos_k := _ease_in_out_cubic(k4)
+		var bx := lerpf(-8.0, 0.0, pos_k)
+		var by := lerpf(2.2, 1.0, pos_k) + sin(k4 * PI) * 0.35
+		var bz := lerpf(0.45, 0.0, _smoothstep(clampf(k4 * 2.0, 0.0, 1.0)))
+		bird.global_position = Vector3(bx, by, bz)
+		bird.rotation = Vector3(0.0, 0.0, lerpf(-0.08, 0.0, pos_k))
+
+		# Transition sky cleanly from winter clouds into Earth Freeplay opening warm sky
+		var sky_k := _smoothstep(clampf(k4 / 0.55, 0.0, 1.0))
+		freeplay_intro_env_updated.emit(
+			Color(0.14, 0.26, 0.50).lerp(Color(0.18, 0.50, 0.84), sky_k),
+			Color(0.56, 0.74, 0.88).lerp(Color(0.50, 0.80, 0.92), sky_k),
+			Color(0.88, 0.95, 1.0).lerp(Color(0.98, 0.84, 0.56), sky_k),
+			Color(0.76, 0.84, 0.92).lerp(Color(0.32, 0.62, 0.28), sky_k),
+			Vector3(0.42, 0.34, -0.84).normalized(),
+			lerpf(1.75, 1.90, sky_k),
+			true
+		)
+
+		# First 32% holds behind-the-bird reveal of the "CLASSIC FLIGHT '13" billboard & obstacles,
+		# then smoothly arcs (Tween.EASE_IN_OUT cubic) straight into exact Z = 0 gameplay framing!
+		var behind_pos := bird.global_position + Vector3(-5.0, 1.35, 3.2)
+		var behind_look := Vector3(14.5, -0.35, -1.2)
+		var gameplay_pos := Vector3(
+			bird.global_position.x + GAMEPLAY_CAM_OFFSET.x,
+			clampf(bird.global_position.y * 0.18 + GAMEPLAY_CAM_OFFSET.y, -1.0, 1.5),
+			GAMEPLAY_CAM_OFFSET.z
+		)
+		var gameplay_look := Vector3(
+			bird.global_position.x + GAMEPLAY_LOOK_OFFSET.x,
+			clampf(bird.global_position.y * 0.14 + GAMEPLAY_LOOK_OFFSET.y, -1.0, 1.4),
+			0.0
+		)
+
+		if k4 < 0.32:
+			var rk := _smoothstep(k4 / 0.32)
+			var enter_pos := bird.global_position + Vector3(-5.2, 1.55, 3.6)
+			_apply_camera_pose(enter_pos.lerp(behind_pos, rk), (bird.global_position + Vector3(8.5, -0.1, 0.0)).lerp(behind_look, rk), lerpf(52.0, 50.0, rk))
+		else:
+			var arc_k := _ease_in_out_cubic((k4 - 0.32) / 0.68)
+			# Sweeping orbital arc around the side of the bird into exact Z=0 side-scroller lock
+			var cam_pos := behind_pos.lerp(gameplay_pos, arc_k)
+			cam_pos.z += sin(arc_k * PI) * 2.2
+			cam_pos.y += sin(arc_k * PI) * 0.55
+			var cam_look := behind_look.lerp(gameplay_look, arc_k)
+			_apply_camera_pose(cam_pos, cam_look, lerpf(50.0, GAMEPLAY_FOV, arc_k))
+
+	if t >= _duration:
+		_finish_current_cutscene()
+
+
+func _ensure_freeplay_intro_set() -> void:
+	if _fp_intro_root and is_instance_valid(_fp_intro_root):
+		return
+	var host := get_parent() if get_parent() else self
+	_fp_intro_root = Node3D.new()
+	_fp_intro_root.name = "FreeplayIntroSet"
+	_fp_intro_root.visible = false
+	host.add_child(_fp_intro_root)
+
+	_build_fp_cliff_and_nest()
+	_build_fp_city_canyon()
+	_build_fp_four_seasons_corridor()
+	_build_fp_flappy_billboard(host)
+
+
+func _build_fp_cliff_and_nest() -> void:
+	var cliff_root := Node3D.new()
+	cliff_root.name = "Beat1CliffNest"
+	cliff_root.position = Vector3(-102.0, 2.25, -5.0)
+	_fp_intro_root.add_child(cliff_root)
+
+	var mat_rock := _make_toon_mat(Color(0.32, 0.36, 0.44), 0.28, 0.08)
+	var mat_grass := _make_toon_mat(Color(0.28, 0.68, 0.36), 0.34, 0.14)
+	var mat_twig := _make_toon_mat(Color(0.56, 0.36, 0.20), 0.25, 0.10)
+	var mat_straw := _make_toon_mat(Color(0.86, 0.72, 0.40), 0.30, 0.16)
+	var mat_egg := _make_toon_mat(Color(0.99, 0.96, 0.88), 0.45, 0.22)
+	var mat_spot := _make_toon_mat(Color(0.40, 0.72, 0.92), 0.35, 0.18)
+	var mat_ocean := _make_unshaded_mat(Color(0.12, 0.56, 0.78))
+
+	# Coastal cliff promontory + grass terrace + sparkling sea below
+	var sea := MeshInstance3D.new()
+	var sbox := BoxMesh.new()
+	sbox.size = Vector3(56.0, 0.4, 48.0)
+	sea.mesh = sbox
+	sea.position = Vector3(12.0, -7.8, 0.0)
+	sea.material_override = mat_ocean
+	cliff_root.add_child(sea)
+
+	var rock := MeshInstance3D.new()
+	var rbox := BoxMesh.new()
+	rbox.size = Vector3(10.5, 8.6, 8.2)
+	rock.mesh = rbox
+	rock.position = Vector3(0.4, -4.35, -0.2)
+	rock.material_override = mat_rock
+	cliff_root.add_child(rock)
+
+	var ledge := MeshInstance3D.new()
+	var lbox := BoxMesh.new()
+	lbox.size = Vector3(5.6, 1.2, 4.8)
+	ledge.mesh = lbox
+	ledge.position = Vector3(4.2, -0.65, 0.0)
+	ledge.material_override = mat_rock
+	cliff_root.add_child(ledge)
+
+	var grass_cap := MeshInstance3D.new()
+	var gbox := BoxMesh.new()
+	gbox.size = Vector3(11.6, 0.32, 8.4)
+	grass_cap.mesh = gbox
+	grass_cap.position = Vector3(1.2, -0.02, -0.1)
+	grass_cap.material_override = mat_grass
+	cliff_root.add_child(grass_cap)
+
+	# Geometric twig nest ring + inner cushion
+	var nest_rim := MeshInstance3D.new()
+	var ntorus := TorusMesh.new()
+	ntorus.inner_radius = 0.62
+	ntorus.outer_radius = 1.05
+	ntorus.rings = 18
+	ntorus.ring_segments = 10
+	nest_rim.mesh = ntorus
+	nest_rim.scale = Vector3(1.0, 0.52, 1.0)
+	nest_rim.position = Vector3(0.0, 0.24, 0.0)
+	nest_rim.material_override = mat_twig
+	cliff_root.add_child(nest_rim)
+
+	var cushion := MeshInstance3D.new()
+	var ccyl := CylinderMesh.new()
+	ccyl.top_radius = 0.72
+	ccyl.bottom_radius = 0.84
+	ccyl.height = 0.18
+	ccyl.radial_segments = 16
+	cushion.mesh = ccyl
+	cushion.position = Vector3(0.0, 0.14, 0.0)
+	cushion.material_override = mat_straw
+	cliff_root.add_child(cushion)
+
+	# Moving time-lapse shadow proxy sweeping across the nest
+	_fp_nest_shadow = MeshInstance3D.new()
+	var sh_cyl := CylinderMesh.new()
+	sh_cyl.top_radius = 0.82
+	sh_cyl.bottom_radius = 0.82
+	sh_cyl.height = 0.02
+	sh_cyl.radial_segments = 16
+	_fp_nest_shadow.mesh = sh_cyl
+	_fp_nest_shadow.position = Vector3(0.3, 0.09, 0.2)
+	_fp_nest_shadow.material_override = _make_unshaded_mat(Color(0.06, 0.12, 0.22, 0.24))
+	cliff_root.add_child(_fp_nest_shadow)
+
+	# Stylized geometric 2-half egg
+	_fp_egg_bot = Node3D.new()
+	_fp_egg_bot.position = Vector3(0.0, 0.16, 0.0)
+	cliff_root.add_child(_fp_egg_bot)
+	var eb_m := MeshInstance3D.new()
+	var eb_c := CylinderMesh.new()
+	eb_c.top_radius = 0.42
+	eb_c.bottom_radius = 0.26
+	eb_c.height = 0.34
+	eb_c.radial_segments = 16
+	eb_m.mesh = eb_c
+	eb_m.position = Vector3(0.0, 0.14, 0.0)
+	eb_m.material_override = mat_egg
+	_fp_egg_bot.add_child(eb_m)
+
+	_fp_egg_top = Node3D.new()
+	_fp_egg_top.position = Vector3(0.0, 0.42, 0.0)
+	cliff_root.add_child(_fp_egg_top)
+	var et_m := MeshInstance3D.new()
+	var et_c := CylinderMesh.new()
+	et_c.top_radius = 0.10
+	et_c.bottom_radius = 0.42
+	et_c.height = 0.42
+	et_c.radial_segments = 16
+	et_m.mesh = et_c
+	et_m.position = Vector3(0.0, 0.18, 0.0)
+	et_m.material_override = mat_egg
+	_fp_egg_top.add_child(et_m)
+	for sp_pos in [Vector3(0.24, 0.14, 0.22), Vector3(-0.22, 0.22, 0.20), Vector3(0.08, 0.28, -0.24)]:
+		var sp := MeshInstance3D.new()
+		var sp_s := SphereMesh.new()
+		sp_s.radius = 0.075
+		sp_s.height = 0.15
+		sp.mesh = sp_s
+		sp.position = sp_pos
+		sp.material_override = mat_spot
+		_fp_egg_top.add_child(sp)
+
+
+func _build_fp_city_canyon() -> void:
+	var city := Node3D.new()
+	city.name = "Beat2CityCanyon"
+	_fp_intro_root.add_child(city)
+
+	var mat_tower_a := _make_toon_mat(Color(0.20, 0.30, 0.48), 0.55, 0.12)
+	var mat_tower_b := _make_toon_mat(Color(0.26, 0.38, 0.58), 0.62, 0.14)
+	var mat_tower_c := _make_toon_mat(Color(0.16, 0.24, 0.40), 0.50, 0.10)
+	var mat_accent := _make_toon_mat(Color(0.96, 0.72, 0.44), 0.50, 0.24)
+	var mat_glass := _make_unshaded_mat(Color(0.45, 0.88, 1.0, 0.44))
+	var mat_win := _make_unshaded_mat(Color(1.0, 0.90, 0.66, 0.88))
+	var mat_road := _make_toon_mat(Color(0.12, 0.16, 0.24), 0.15, 0.06)
+	var mat_lane := _make_unshaded_mat(Color(1.0, 0.84, 0.40, 0.80))
+	var mat_turb := _make_toon_mat(Color(0.95, 0.97, 1.0), 0.55, 0.26)
+	var tower_mats: Array[StandardMaterial3D] = [mat_tower_a, mat_tower_b, mat_tower_c]
+
+	# Sunlit canyon avenue roadbed
+	var road := MeshInstance3D.new()
+	var rbox := BoxMesh.new()
+	rbox.size = Vector3(54.0, 0.5, 26.0)
+	road.mesh = rbox
+	road.position = Vector3(-68.0, -5.6, 0.0)
+	road.material_override = mat_road
+	city.add_child(road)
+	for lx in range(-90, -44, 5):
+		var dash := MeshInstance3D.new()
+		var dbox := BoxMesh.new()
+		dbox.size = Vector3(2.4, 0.06, 0.32)
+		dash.mesh = dbox
+		dash.position = Vector3(float(lx), -5.30, 0.0)
+		dash.material_override = mat_lane
+		city.add_child(dash)
+
+	# Towering flat-vector 3D skyscrapers flanking both sides of the canyon
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 202602
+	for side_v in [-1.0, 1.0]:
+		var side: float = float(side_v)
+		var tx := -88.0
+		var idx := 0
+		while tx < -44.0:
+			var w := rng.randf_range(3.0, 4.6)
+			var d := rng.randf_range(3.4, 5.2)
+			var h := rng.randf_range(10.5, 19.5)
+			var tz: float = side * rng.randf_range(6.4, 9.4)
+			var tmat: StandardMaterial3D = tower_mats[idx % tower_mats.size()]
+
+			var tower := MeshInstance3D.new()
+			var tbox := BoxMesh.new()
+			tbox.size = Vector3(w, h, d)
+			tower.mesh = tbox
+			tower.position = Vector3(tx, -5.4 + h * 0.5, tz)
+			tower.material_override = tmat
+			city.add_child(tower)
+
+			# Setback crown + optional antenna spire
+			var crown_h := rng.randf_range(1.4, 2.8)
+			var crown := MeshInstance3D.new()
+			var cbox := BoxMesh.new()
+			cbox.size = Vector3(w * 0.68, crown_h, d * 0.68)
+			crown.mesh = cbox
+			crown.position = Vector3(tx, -5.4 + h + crown_h * 0.5, tz)
+			crown.material_override = mat_accent if (idx % 4 == 0) else tmat
+			city.add_child(crown)
+
+			# Crisp glowing facade window bands facing the canyon
+			for wy in range(3):
+				var wstrip := MeshInstance3D.new()
+				var wsbox := BoxMesh.new()
+				wsbox.size = Vector3(w * 0.72, 0.42, 0.08)
+				wstrip.mesh = wsbox
+				wstrip.position = Vector3(tx, -2.5 + float(wy) * 3.1, tz - side * (d * 0.5 + 0.05))
+				wstrip.material_override = mat_win
+				city.add_child(wstrip)
+
+			# Rooftop wind turbine on select towers
+			if idx % 3 == 1:
+				var mast := MeshInstance3D.new()
+				var mc := CylinderMesh.new()
+				mc.top_radius = 0.06
+				mc.bottom_radius = 0.09
+				mc.height = 2.6
+				mast.mesh = mc
+				mast.position = Vector3(tx, -5.4 + h + crown_h + 1.3, tz)
+				mast.material_override = mat_turb
+				city.add_child(mast)
+
+				var rotor := Node3D.new()
+				rotor.position = Vector3(tx, -5.4 + h + crown_h + 2.55, tz - side * 0.18)
+				city.add_child(rotor)
+				for b in range(3):
+					var blade := MeshInstance3D.new()
+					var bb := BoxMesh.new()
+					bb.size = Vector3(0.14, 1.45, 0.04)
+					blade.mesh = bb
+					blade.position = Vector3(0.0, 0.72, 0.0)
+					blade.material_override = mat_turb
+					var bp := Node3D.new()
+					bp.rotation.z = float(b) * TAU / 3.0
+					bp.add_child(blade)
+					rotor.add_child(bp)
+				_fp_intro_rotors.append(rotor)
+
+			tx += w + rng.randf_range(0.9, 2.2)
+			idx += 1
+
+	# 3 Translucent Glass Sky-Bridges spanning across the canyon avenue
+	for br in [
+		{"x": -79.0, "y": 4.2},
+		{"x": -65.0, "y": 1.6},
+		{"x": -52.5, "y": 4.6},
+	]:
+		var bridge := MeshInstance3D.new()
+		var bbox := BoxMesh.new()
+		bbox.size = Vector3(2.4, 1.15, 13.8)
+		bridge.mesh = bbox
+		bridge.position = Vector3(float(br["x"]), float(br["y"]), 0.0)
+		bridge.material_override = mat_glass
+		city.add_child(bridge)
+		for rail_y in [-0.58, 0.58]:
+			var rail := MeshInstance3D.new()
+			var r_b := BoxMesh.new()
+			r_b.size = Vector3(2.55, 0.14, 14.0)
+			rail.mesh = r_b
+			rail.position = Vector3(float(br["x"]), float(br["y"]) + rail_y, 0.0)
+			rail.material_override = mat_accent
+			city.add_child(rail)
+
+
+func _build_fp_four_seasons_corridor() -> void:
+	var corr := Node3D.new()
+	corr.name = "Beat3FourSeasons"
+	_fp_intro_root.add_child(corr)
+
+	# 1. SPRING (x = -44..-35): Rolling pastel farmland, red barn, blooming pink cherry trees
+	var mat_spring_hill := _make_toon_mat(Color(0.46, 0.78, 0.42), 0.35, 0.14)
+	var mat_barn := _make_toon_mat(Color(0.84, 0.26, 0.24), 0.35, 0.14)
+	var mat_trunk := _make_toon_mat(Color(0.42, 0.28, 0.18), 0.20, 0.08)
+	var mat_blossom := _make_toon_mat(Color(1.0, 0.72, 0.82), 0.45, 0.24)
+	for sx in [-42.5, -39.0, -36.0]:
+		var hill := MeshInstance3D.new()
+		var hs := SphereMesh.new()
+		hs.radius = 5.4
+		hs.height = 4.6
+		hill.mesh = hs
+		hill.position = Vector3(sx, -4.6, -5.5 if sx < -39.5 else 5.2)
+		hill.material_override = mat_spring_hill
+		corr.add_child(hill)
+	var barn := MeshInstance3D.new()
+	var barn_b := BoxMesh.new()
+	barn_b.size = Vector3(2.6, 2.0, 2.2)
+	barn.mesh = barn_b
+	barn.position = Vector3(-40.2, -1.6, -5.2)
+	barn.material_override = mat_barn
+	corr.add_child(barn)
+	for pos in [Vector3(-42.0, -1.8, 4.4), Vector3(-37.8, -1.5, -4.4), Vector3(-36.2, -1.7, 4.2)]:
+		var tr := MeshInstance3D.new()
+		var tc := CylinderMesh.new()
+		tc.top_radius = 0.14
+		tc.bottom_radius = 0.20
+		tc.height = 1.8
+		tr.mesh = tc
+		tr.position = pos
+		tr.material_override = mat_trunk
+		corr.add_child(tr)
+		var can := MeshInstance3D.new()
+		var cs := SphereMesh.new()
+		cs.radius = 1.25
+		cs.height = 1.9
+		can.mesh = cs
+		can.position = pos + Vector3(0.0, 1.35, 0.0)
+		can.material_override = mat_blossom
+		corr.add_child(can)
+
+	# 2. SUMMER (x = -35..-26): Vibrant emerald hills, pine groves, diagonal golden sunbeams
+	var mat_summer_hill := _make_toon_mat(Color(0.16, 0.58, 0.32), 0.40, 0.14)
+	var mat_pine := _make_toon_mat(Color(0.10, 0.44, 0.24), 0.35, 0.12)
+	for smx in [-33.5, -30.0, -27.2]:
+		var sh := MeshInstance3D.new()
+		var ss := SphereMesh.new()
+		ss.radius = 5.6
+		ss.height = 5.4
+		sh.mesh = ss
+		sh.position = Vector3(smx, -4.2, -5.6 if smx > -31.0 else 5.5)
+		sh.material_override = mat_summer_hill
+		corr.add_child(sh)
+	for ppos in [Vector3(-33.0, -1.4, -4.6), Vector3(-31.2, -1.5, 4.4), Vector3(-28.6, -1.3, -4.2), Vector3(-27.0, -1.6, 4.5)]:
+		var cone := MeshInstance3D.new()
+		var cc := CylinderMesh.new()
+		cc.top_radius = 0.05
+		cc.bottom_radius = 1.05
+		cc.height = 3.2
+		cc.radial_segments = 10
+		cone.mesh = cc
+		cone.position = ppos + Vector3(0.0, 1.1, 0.0)
+		cone.material_override = mat_pine
+		corr.add_child(cone)
+
+	_fp_summer_beams = Node3D.new()
+	_fp_summer_beams.visible = false
+	corr.add_child(_fp_summer_beams)
+	var mat_beam := _make_unshaded_mat(Color(1.0, 0.94, 0.62, 0.18))
+	mat_beam.cull_mode = BaseMaterial3D.CULL_DISABLED
+	for bx_i in [-33.8, -30.5, -27.5]:
+		var beam := MeshInstance3D.new()
+		var bq := QuadMesh.new()
+		bq.size = Vector2(2.6, 15.0)
+		beam.mesh = bq
+		beam.position = Vector3(bx_i, 2.5, -3.5)
+		beam.rotation = Vector3(0.0, 0.0, -0.34)
+		beam.material_override = mat_beam
+		_fp_summer_beams.add_child(beam)
+
+	# 3. AUTUMN (x = -26..-17): Red sandstone mesas & rich amber/crimson trees
+	var mat_mesa := _make_toon_mat(Color(0.76, 0.34, 0.22), 0.36, 0.12)
+	var mat_amber := _make_toon_mat(Color(0.96, 0.56, 0.16), 0.45, 0.20)
+	var mat_crimson := _make_toon_mat(Color(0.84, 0.24, 0.20), 0.42, 0.18)
+	for mcfg in [
+		{"pos": Vector3(-24.2, -2.0, -6.4), "sz": Vector3(5.2, 6.2, 4.2)},
+		{"pos": Vector3(-20.4, -2.4, 5.8), "sz": Vector3(4.8, 5.4, 4.0)},
+		{"pos": Vector3(-18.2, -1.8, -6.0), "sz": Vector3(4.4, 6.6, 3.8)},
+	]:
+		var mesa := MeshInstance3D.new()
+		var mbox := BoxMesh.new()
+		mbox.size = mcfg["sz"]
+		mesa.mesh = mbox
+		mesa.position = mcfg["pos"]
+		mesa.material_override = mat_mesa
+		corr.add_child(mesa)
+	for idx_a in range(4):
+		var ax := -25.0 + float(idx_a) * 2.3
+		var az := -4.0 if idx_a % 2 == 0 else 4.0
+		var leaf := MeshInstance3D.new()
+		var ls := SphereMesh.new()
+		ls.radius = 1.25
+		ls.height = 2.0
+		leaf.mesh = ls
+		leaf.position = Vector3(ax, -0.5, az)
+		leaf.material_override = mat_amber if idx_a % 2 == 0 else mat_crimson
+		corr.add_child(leaf)
+
+	# 4. WINTER (x = -17..-8): Snow-dusted peaks, frost pines, and exit cloud bank
+	var mat_peak := _make_toon_mat(Color(0.38, 0.48, 0.64), 0.38, 0.12)
+	var mat_snow := _make_toon_mat(Color(0.95, 0.98, 1.0), 0.50, 0.28)
+	for wcfg in [
+		{"pos": Vector3(-15.6, -2.4, -6.4), "h": 9.0, "r": 3.8},
+		{"pos": Vector3(-12.4, -2.2, 6.2), "h": 8.4, "r": 3.5},
+		{"pos": Vector3(-10.2, -2.0, -6.0), "h": 9.4, "r": 3.8},
+	]:
+		var pk := MeshInstance3D.new()
+		var pc := CylinderMesh.new()
+		pc.top_radius = 0.08
+		pc.bottom_radius = float(wcfg["r"])
+		pc.height = float(wcfg["h"])
+		pc.radial_segments = 8
+		pk.mesh = pc
+		pk.position = wcfg["pos"]
+		pk.material_override = mat_peak
+		corr.add_child(pk)
+
+		var cap := MeshInstance3D.new()
+		var capc := CylinderMesh.new()
+		capc.top_radius = 0.06
+		capc.bottom_radius = float(wcfg["r"]) * 0.44
+		capc.height = float(wcfg["h"]) * 0.40
+		capc.radial_segments = 8
+		cap.mesh = capc
+		cap.position = (wcfg["pos"] as Vector3) + Vector3(0.0, float(wcfg["h"]) * 0.31, 0.0)
+		cap.material_override = mat_snow
+		corr.add_child(cap)
+
+	# Soft puffy winter cloud gate at x = -8..-5 that bird bursts through into Beat 4
+	var mat_wcloud := _make_unshaded_mat(Color(0.96, 0.98, 1.0, 0.86))
+	for cpos in [
+		Vector3(-8.4, 3.8, -2.4), Vector3(-7.6, 0.4, -2.6), Vector3(-7.2, 3.6, 2.6),
+		Vector3(-6.4, 0.6, 2.8), Vector3(-6.8, 4.4, 0.0), Vector3(-6.0, -0.4, 0.2),
+	]:
+		var cl := MeshInstance3D.new()
+		var cls := SphereMesh.new()
+		cls.radius = 1.85
+		cls.height = 2.6
+		cl.mesh = cls
+		cl.position = cpos
+		cl.material_override = mat_wcloud
+		corr.add_child(cl)
+
+	# Seasonal GPUParticles3D (Spring pink petals, Autumn swirling leaves, Winter snowfall)
+	_fp_spring_particles = _make_seasonal_particles(Color(1.0, 0.74, 0.86, 0.92), Vector2(0.18, 0.12), Vector3(-4.2, -1.6, 0.6), 46)
+	corr.add_child(_fp_spring_particles)
+	_fp_autumn_particles = _make_seasonal_particles(Color(0.96, 0.48, 0.16, 0.94), Vector2(0.22, 0.14), Vector3(-5.6, -2.2, 0.8), 46)
+	corr.add_child(_fp_autumn_particles)
+	_fp_winter_particles = _make_seasonal_particles(Color(0.96, 0.99, 1.0, 0.92), Vector2(0.14, 0.14), Vector3(-2.6, -2.4, 0.3), 58)
+	corr.add_child(_fp_winter_particles)
+
+
+func _make_seasonal_particles(col: Color, quad_sz: Vector2, grav: Vector3, count: int) -> GPUParticles3D:
+	var p := GPUParticles3D.new()
+	p.amount = count
+	p.lifetime = 1.65
+	p.emitting = false
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(8.0, 4.5, 5.5)
+	pm.gravity = grav
+	pm.initial_velocity_min = 0.8
+	pm.initial_velocity_max = 2.6
+	pm.direction = Vector3(-1.0, -0.4, 0.0)
+	pm.spread = 35.0
+	pm.angular_velocity_min = -4.0
+	pm.angular_velocity_max = 4.0
+	pm.color = col
+	p.process_material = pm
+
+	var q := QuadMesh.new()
+	q.size = quad_sz
+	var qm := _make_unshaded_mat(col)
+	qm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	q.material = qm
+	p.draw_pass_1 = q
+	return p
+
+
+func _build_fp_flappy_billboard(host: Node) -> void:
+	# Weathered roadside billboard beside the first Freeplay obstacle (x = 18.0)
+	_fp_billboard = Node3D.new()
+	_fp_billboard.name = "ClassicFlight13Billboard"
+	_fp_billboard.position = Vector3(16.2, -2.15, -2.35)
+	_fp_billboard.rotation.y = -0.18
+	_fp_billboard.visible = false
+	host.add_child(_fp_billboard)
+
+	var mat_steel := _make_toon_mat(Color(0.24, 0.28, 0.34), 0.30, 0.08)
+	var mat_rust := _make_toon_mat(Color(0.50, 0.32, 0.22), 0.25, 0.08)
+	var mat_frame := _make_toon_mat(Color(0.90, 0.86, 0.76), 0.35, 0.14)
+	var mat_sky := _make_unshaded_mat(Color(0.48, 0.82, 0.90))
+	var mat_ground := _make_unshaded_mat(Color(0.86, 0.82, 0.56))
+	var mat_grass := _make_unshaded_mat(Color(0.45, 0.78, 0.26))
+	var mat_pipe_dark := _make_unshaded_mat(Color(0.18, 0.44, 0.14))
+	var mat_pipe_mid := _make_unshaded_mat(Color(0.38, 0.78, 0.22))
+	var mat_pipe_hi := _make_unshaded_mat(Color(0.68, 0.94, 0.40))
+	var mat_bird_y := _make_unshaded_mat(Color(0.98, 0.80, 0.18))
+	var mat_bird_o := _make_unshaded_mat(Color(0.96, 0.42, 0.14))
+	var mat_white := _make_unshaded_mat(Color(0.99, 0.99, 0.98))
+	var mat_ink := _make_unshaded_mat(Color(0.10, 0.12, 0.16))
+
+	# Twin weathered support legs + rear angled braces
+	for sx in [-1.55, 1.55]:
+		var post := MeshInstance3D.new()
+		var pbox := BoxMesh.new()
+		pbox.size = Vector3(0.24, 5.2, 0.24)
+		post.mesh = pbox
+		post.position = Vector3(sx, -1.6, -0.18)
+		post.material_override = mat_steel
+		_fp_billboard.add_child(post)
+
+		var brace := MeshInstance3D.new()
+		var bbox := BoxMesh.new()
+		bbox.size = Vector3(0.14, 3.6, 0.14)
+		brace.mesh = bbox
+		brace.position = Vector3(sx, -1.9, -0.95)
+		brace.rotation.x = 0.42
+		brace.material_override = mat_rust
+		_fp_billboard.add_child(brace)
+
+	# Signboard backing frame + retro sky canvas + ground strip
+	var frame := MeshInstance3D.new()
+	var fbox := BoxMesh.new()
+	fbox.size = Vector3(4.9, 3.1, 0.24)
+	frame.mesh = fbox
+	frame.position = Vector3(0.0, 1.55, 0.0)
+	frame.material_override = mat_frame
+	_fp_billboard.add_child(frame)
+
+	var canvas := MeshInstance3D.new()
+	var cbox := BoxMesh.new()
+	cbox.size = Vector3(4.56, 2.76, 0.04)
+	canvas.mesh = cbox
+	canvas.position = Vector3(0.0, 1.55, 0.13)
+	canvas.material_override = mat_sky
+	_fp_billboard.add_child(canvas)
+
+	var ground_bar := MeshInstance3D.new()
+	var gbox := BoxMesh.new()
+	gbox.size = Vector3(4.56, 0.36, 0.05)
+	ground_bar.mesh = gbox
+	ground_bar.position = Vector3(0.0, 0.35, 0.14)
+	ground_bar.material_override = mat_ground
+	_fp_billboard.add_child(ground_bar)
+
+	var grass_bar := MeshInstance3D.new()
+	var grbox := BoxMesh.new()
+	grbox.size = Vector3(4.56, 0.12, 0.055)
+	grass_bar.mesh = grbox
+	grass_bar.position = Vector3(0.0, 0.56, 0.145)
+	grass_bar.material_override = mat_grass
+	_fp_billboard.add_child(grass_bar)
+
+	# Retro Pixel-Art Green Pipe (right side of billboard)
+	for part in [
+		{"pos": Vector3(1.18, 0.96, 0.16), "sz": Vector3(0.86, 0.96, 0.05), "mat": mat_pipe_dark},
+		{"pos": Vector3(1.18, 0.96, 0.17), "sz": Vector3(0.74, 0.94, 0.05), "mat": mat_pipe_mid},
+		{"pos": Vector3(0.98, 0.96, 0.18), "sz": Vector3(0.18, 0.94, 0.05), "mat": mat_pipe_hi},
+		{"pos": Vector3(1.18, 1.56, 0.165), "sz": Vector3(1.06, 0.36, 0.055), "mat": mat_pipe_dark},
+		{"pos": Vector3(1.18, 1.56, 0.175), "sz": Vector3(0.94, 0.26, 0.055), "mat": mat_pipe_mid},
+		{"pos": Vector3(0.92, 1.56, 0.185), "sz": Vector3(0.20, 0.26, 0.055), "mat": mat_pipe_hi},
+	]:
+		var pm := MeshInstance3D.new()
+		var pb := BoxMesh.new()
+		pb.size = part["sz"]
+		pm.mesh = pb
+		pm.position = part["pos"]
+		pm.material_override = part["mat"]
+		_fp_billboard.add_child(pm)
+
+	# Classic Yellow-Orange Pixel Bird Silhouette (hovering left of the green pipe)
+	for px in [
+		{"pos": Vector3(-0.78, 1.58, 0.165), "sz": Vector3(0.92, 0.66, 0.05), "mat": mat_ink},
+		{"pos": Vector3(-0.78, 1.58, 0.175), "sz": Vector3(0.80, 0.54, 0.05), "mat": mat_bird_y},
+		{"pos": Vector3(-0.98, 1.52, 0.185), "sz": Vector3(0.34, 0.24, 0.05), "mat": mat_white},
+		{"pos": Vector3(-0.52, 1.70, 0.185), "sz": Vector3(0.24, 0.24, 0.05), "mat": mat_white},
+		{"pos": Vector3(-0.46, 1.70, 0.195), "sz": Vector3(0.10, 0.12, 0.05), "mat": mat_ink},
+		{"pos": Vector3(-0.30, 1.48, 0.185), "sz": Vector3(0.38, 0.20, 0.05), "mat": mat_bird_o},
+	]:
+		var bm := MeshInstance3D.new()
+		var bb := BoxMesh.new()
+		bb.size = px["sz"]
+		bm.mesh = bb
+		bm.position = px["pos"]
+		bm.material_override = px["mat"]
+		_fp_billboard.add_child(bm)
+
+	# Crisp Header Label: "CLASSIC FLIGHT '13"
+	var lbl := Label3D.new()
+	lbl.text = "CLASSIC FLIGHT '13"
+	lbl.font_size = 54
+	lbl.outline_size = 12
+	lbl.outline_modulate = Color(0.10, 0.14, 0.22)
+	lbl.modulate = Color(1.0, 0.96, 0.84)
+	lbl.pixel_size = 0.0068
+	lbl.position = Vector3(0.0, 2.48, 0.19)
+	_fp_billboard.add_child(lbl)
 
 
 func _make_toon_mat(albedo: Color, rim_amt: float, self_lit: float) -> StandardMaterial3D:

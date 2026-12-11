@@ -113,7 +113,7 @@ func _on_cutscene_finished(kind: String) -> void:
 		hud.hide_cinema_overlay()
 	if kind in ["inter_act_transit", "act_three_finale"]:
 		hud.hide_act_title_card()
-	if kind in ["prologue", "stage_intro", "lunar_retro_descent", "reentry_burn", "boss_intro"]:
+	if kind in ["prologue", "stage_intro", "freeplay_intro", "lunar_retro_descent", "reentry_burn", "boss_intro"]:
 		hud.set_gameplay_pausable(true)
 		hud.set_hud_visible(true)
 		hud.show_moon_hints_if_needed(bool(stage.current_planet.get("airless", false)))

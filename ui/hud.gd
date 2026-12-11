@@ -358,8 +358,9 @@ var _visor_canvas: _VisorCanvas
 var _moon_hints: Control
 var _moon_hint_timer: float = 0.0
 
-# Cinema overlay (Act II+ only)
+# Cinema overlay (Act II+ & Freeplay Intro Hold-to-Skip)
 var _cinema_overlay: Control
+var _cinema_cap_pill: PanelContainer
 var _cinema_subtitle: Label
 var _cinema_caption: Label
 var _skip_box: Control
@@ -639,7 +640,13 @@ func show_cinema_overlay(caption: String, subtitle: String, skippable: bool) -> 
 	if _act_one_hidden:
 		_cinema_overlay.visible = false
 		return
+	var has_text := not (caption.is_empty() and subtitle.is_empty())
+	if not has_text and not skippable:
+		_cinema_overlay.visible = false
+		return
 	_cinema_overlay.visible = true
+	if _cinema_cap_pill:
+		_cinema_cap_pill.visible = has_text
 	_cinema_subtitle.text = subtitle
 	_cinema_caption.text = caption
 	_skip_box.visible = skippable
@@ -944,6 +951,7 @@ func _build_ui() -> void:
 	cin_vb.add_child(cin_sp)
 
 	var cap_pill := _make_pill_panel(Color(0.04, 0.06, 0.14, 0.68), Color(1.0, 0.90, 0.68, 0.24))
+	_cinema_cap_pill = cap_pill
 	cap_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cap_pill.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	cin_vb.add_child(cap_pill)

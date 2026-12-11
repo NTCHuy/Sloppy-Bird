@@ -348,6 +348,49 @@ func play_visor_boot_chime() -> void:
 		})
 
 
+func play_egg_crack() -> void:
+	_add_voice({
+		"type": "impact",
+		"freq": 680.0,
+		"freq_end": 180.0,
+		"age": 0.0,
+		"dur": 0.08,
+		"vol": 0.34,
+		"phase": 0.0,
+	})
+	_add_voice({
+		"type": "noise",
+		"freq": 0.65,
+		"freq_end": 0.25,
+		"age": 0.0,
+		"dur": 0.06,
+		"vol": 0.24,
+		"phase": 0.0,
+	})
+
+
+func play_baby_chirp(pitch_scale: float = 1.0) -> void:
+	var p := clampf(pitch_scale, 0.75, 1.35)
+	_add_voice({
+		"type": "chirp",
+		"freq": 1080.0 * p,
+		"freq_end": 1880.0 * p,
+		"age": 0.0,
+		"dur": 0.12,
+		"vol": 0.24,
+		"phase": 0.0,
+	})
+	_add_voice({
+		"type": "chirp",
+		"freq": 1340.0 * p,
+		"freq_end": 2240.0 * p,
+		"age": 0.0,
+		"dur": 0.10,
+		"vol": 0.16,
+		"phase": 0.0,
+	})
+
+
 func _add_voice(v: Dictionary) -> void:
 	if _voices.size() >= 14:
 		_voices.pop_front()
@@ -458,6 +501,11 @@ func _fill_sfx_buffer() -> void:
 				var f3 := lerpf(v["freq"], v["freq_end"], t)
 				v["phase"] = fmod(v["phase"] + f3 * inv_rate * TAU, TAU)
 				sig = tanh(sin(v["phase"]) * 2.2) * 0.75 + _rng.randf_range(-0.4, 0.4) * (1.0 - t)
+			elif vtype == "chirp":
+				env = sin(t * PI) * pow(1.0 - t * 0.45, 1.2)
+				var f_ch := lerpf(v["freq"], v["freq_end"], sin(t * PI * 0.85))
+				v["phase"] = fmod(v["phase"] + f_ch * inv_rate * TAU, TAU)
+				sig = sin(v["phase"]) * 0.82 + sin(v["phase"] * 2.0) * 0.18
 
 			mix += sig * env * float(v["vol"])
 			v["age"] = age + inv_rate

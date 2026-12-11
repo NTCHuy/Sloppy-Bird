@@ -60,6 +60,7 @@ var _time: float = 0.0
 var _squish_amount: float = 0.0
 var _wing_splay_override: float = -1.0
 var _peck_tilt: float = 0.0
+var _growth_stage: float = 1.0
 
 # Physically Accurate Dual Wingtip Vortex Wake (atmospheres) + Vacuum Plumes
 const WAKE_SAMPLES := 16
@@ -80,6 +81,10 @@ var _last_powerup_sig: String = ""
 
 # Procedural flat-vector rig references
 var _rig_root: Node3D
+var _body_mesh: MeshInstance3D
+var _mantle_mesh: MeshInstance3D
+var _head_group: Node3D
+var _tail_group: Node3D
 var _left_wing_pivot: Node3D
 var _right_wing_pivot: Node3D
 var _suit_root: Node3D
@@ -135,6 +140,7 @@ func configure_for_planet(planet_data: Dictionary, _suit_tier: int = 0) -> void:
 	GameState.active_hull = current_hull
 
 	var pid := str(planet.get("id", "earth"))
+	set_growth_stage(1.0)
 	apply_suit_state(GameState.get_suit_state_for_planet(pid))
 	set_armor_scorch_wear(0.75 if int(planet.get("act", 1)) >= 3 else 0.0)
 
@@ -265,7 +271,37 @@ func clear_cutscene_pose() -> void:
 	_peck_tilt = 0.0
 	_wing_splay_override = -1.0
 	if _rig_root:
-		_rig_root.scale = Vector3.ONE
+		_rig_root.scale = Vector3(0.56, 0.66, 0.66).lerp(Vector3.ONE, _growth_stage)
+
+
+func set_growth_stage(t: float) -> void:
+	_growth_stage = clampf(t, 0.0, 1.0)
+	if _rig_root:
+		_rig_root.scale = Vector3(0.56, 0.66, 0.66).lerp(Vector3.ONE, _growth_stage)
+	if _body_mesh:
+		_body_mesh.scale = Vector3(0.84, 1.16, 1.18).lerp(Vector3.ONE, _growth_stage)
+	if _mantle_mesh:
+		_mantle_mesh.scale = Vector3(0.76, 0.86, 0.96).lerp(Vector3(0.92, 0.76, 0.88), _growth_stage)
+	if _head_group:
+		_head_group.scale = Vector3(1.42, 1.42, 1.42).lerp(Vector3.ONE, _growth_stage)
+		_head_group.position = Vector3(0.24, 0.28, 0.0).lerp(Vector3(0.34, 0.24, 0.0), _growth_stage)
+	if _left_wing_pivot:
+		_left_wing_pivot.scale = Vector3(0.42, 0.68, 0.36).lerp(Vector3.ONE, _growth_stage)
+	if _right_wing_pivot:
+		_right_wing_pivot.scale = Vector3(0.42, 0.68, 0.36).lerp(Vector3.ONE, _growth_stage)
+	if _tail_group:
+		_tail_group.scale = Vector3(0.26, 0.42, 0.48).lerp(Vector3.ONE, _growth_stage)
+
+
+func get_growth_stage() -> float:
+	return _growth_stage
+
+
+func trigger_visual_flap(with_sound: bool = true) -> void:
+	_flap_anim = 1.0
+	_wake_downwash = 1.0
+	if with_sound:
+		AudioDirector.play_flap(lerpf(1.22, 1.0, _growth_stage))
 
 
 func set_cinematic_mode(cinematic: bool) -> void:
@@ -608,11 +644,12 @@ func _update_visual_rig(delta: float) -> void:
 	if _rig_root == null:
 		return
 
+	var growth_scale := Vector3(0.56, 0.66, 0.66).lerp(Vector3.ONE, _growth_stage)
 	if _squish_amount > 0.001:
 		var sq := Vector3(lerpf(1.0, 0.52, _squish_amount), lerpf(1.0, 1.24, _squish_amount), lerpf(1.0, 1.28, _squish_amount))
-		_rig_root.scale = _rig_root.scale.lerp(sq, clampf(delta * 18.0, 0.0, 1.0))
+		_rig_root.scale = _rig_root.scale.lerp(growth_scale * sq, clampf(delta * 18.0, 0.0, 1.0))
 	else:
-		_rig_root.scale = _rig_root.scale.lerp(Vector3.ONE, clampf(delta * 12.0, 0.0, 1.0))
+		_rig_root.scale = _rig_root.scale.lerp(growth_scale, clampf(delta * 12.0, 0.0, 1.0))
 
 	if is_gameplay_active:
 		var target_pitch := clampf(atan2(velocity.y, maxf(velocity.x, 3.0)), -0.54, 0.48)
@@ -724,20 +761,25 @@ func _build_procedural_rig() -> void:
 	var mat_eye_spec := _make_unshaded_mat(Color(1.0, 1.0, 1.0))
 
 	# 1. Smooth Teardrop Body (streamlined along X: plump chest +X, tapered tail -X)
-	var body_inst := MeshInstance3D.new()
-	body_inst.mesh = _build_teardrop_mesh(0.38, 1.08)
-	body_inst.material_override = mat_cream
-	_rig_root.add_child(body_inst)
+	_body_mesh = MeshInstance3D.new()
+	_body_mesh.mesh = _build_teardrop_mesh(0.38, 1.08)
+	_body_mesh.material_override = mat_cream
+	_rig_root.add_child(_body_mesh)
 
 	# Sleek dorsal cobalt mantle cap along the upper back
-	var mantle_inst := MeshInstance3D.new()
-	mantle_inst.mesh = _build_teardrop_mesh(0.32, 0.96)
-	mantle_inst.position = Vector3(-0.04, 0.10, 0.0)
-	mantle_inst.scale = Vector3(0.92, 0.76, 0.88)
-	mantle_inst.material_override = mat_cobalt
-	_rig_root.add_child(mantle_inst)
+	_mantle_mesh = MeshInstance3D.new()
+	_mantle_mesh.mesh = _build_teardrop_mesh(0.32, 0.96)
+	_mantle_mesh.position = Vector3(-0.04, 0.10, 0.0)
+	_mantle_mesh.scale = Vector3(0.92, 0.76, 0.88)
+	_mantle_mesh.material_override = mat_cobalt
+	_rig_root.add_child(_mantle_mesh)
 
-	# 2. Distinct Round Head + Minimalist Crest Tuft
+	# 2. Distinct Round Head + Minimalist Crest Tuft + Beak + Eyes (grouped for chick-to-adult morphing)
+	_head_group = Node3D.new()
+	_head_group.name = "HeadGroup"
+	_head_group.position = Vector3(0.34, 0.24, 0.0)
+	_rig_root.add_child(_head_group)
+
 	var head := MeshInstance3D.new()
 	var head_sph := SphereMesh.new()
 	head_sph.radius = 0.29
@@ -745,28 +787,28 @@ func _build_procedural_rig() -> void:
 	head_sph.radial_segments = 24
 	head_sph.rings = 16
 	head.mesh = head_sph
-	head.position = Vector3(0.34, 0.24, 0.0)
+	head.position = Vector3.ZERO
 	head.material_override = mat_cobalt
-	_rig_root.add_child(head)
+	_head_group.add_child(head)
 
 	var crest := MeshInstance3D.new()
 	crest.mesh = _build_wedge_fin_mesh(Vector3(-0.18, 0.0, 0.0), Vector3(0.06, 0.15, 0.0), Vector3(0.10, 0.0, 0.0), 0.05)
-	crest.position = Vector3(0.30, 0.50, 0.0)
+	crest.position = Vector3(-0.04, 0.26, 0.0)
 	crest.material_override = mat_wing_tip
-	_rig_root.add_child(crest)
+	_head_group.add_child(crest)
 
 	# 3. Sharp Triangular Two-Tone Beak
 	var beak_top := MeshInstance3D.new()
 	beak_top.mesh = _build_beak_half_mesh(0.36, 0.11, true)
-	beak_top.position = Vector3(0.58, 0.24, 0.0)
+	beak_top.position = Vector3(0.24, 0.0, 0.0)
 	beak_top.material_override = mat_beak_top
-	_rig_root.add_child(beak_top)
+	_head_group.add_child(beak_top)
 
 	var beak_bot := MeshInstance3D.new()
 	beak_bot.mesh = _build_beak_half_mesh(0.28, 0.07, false)
-	beak_bot.position = Vector3(0.58, 0.235, 0.0)
+	beak_bot.position = Vector3(0.24, -0.005, 0.0)
 	beak_bot.material_override = mat_beak_bot
-	_rig_root.add_child(beak_bot)
+	_head_group.add_child(beak_bot)
 
 	# 4. Large Expressive Dark Eyes with Clean White Specular Circles
 	var eye_sph := SphereMesh.new()
@@ -787,23 +829,23 @@ func _build_procedural_rig() -> void:
 		var eye := MeshInstance3D.new()
 		eye.mesh = eye_sph
 		eye.scale = Vector3(0.92, 1.05, 0.55)
-		eye.position = Vector3(0.43, 0.29, side * 0.225)
+		eye.position = Vector3(0.09, 0.05, side * 0.225)
 		eye.material_override = mat_eye_dark
-		_rig_root.add_child(eye)
+		_head_group.add_child(eye)
 
 		var gl1 := MeshInstance3D.new()
 		gl1.mesh = spec_big
 		gl1.scale = Vector3(0.9, 0.9, 0.45)
-		gl1.position = Vector3(0.465, 0.325, side * 0.268)
+		gl1.position = Vector3(0.125, 0.085, side * 0.268)
 		gl1.material_override = mat_eye_spec
-		_rig_root.add_child(gl1)
+		_head_group.add_child(gl1)
 
 		var gl2 := MeshInstance3D.new()
 		gl2.mesh = spec_small
 		gl2.scale = Vector3(0.9, 0.9, 0.45)
-		gl2.position = Vector3(0.41, 0.255, side * 0.270)
+		gl2.position = Vector3(0.07, 0.015, side * 0.270)
 		gl2.material_override = mat_eye_spec
-		_rig_root.add_child(gl2)
+		_head_group.add_child(gl2)
 
 	# 5. Articulated Flat-Wedge Wings (vibrant sky-blue + amber-coral tip)
 	_left_wing_pivot = Node3D.new()
@@ -817,11 +859,16 @@ func _build_procedural_rig() -> void:
 	_attach_flat_wedge_wing(_right_wing_pivot, -1.0, mat_cobalt, mat_wing_tip)
 
 	# 6. Crisp Geometric Tail Wedge
+	_tail_group = Node3D.new()
+	_tail_group.name = "TailGroup"
+	_tail_group.position = Vector3(-0.54, 0.02, 0.0)
+	_rig_root.add_child(_tail_group)
+
 	var tail := MeshInstance3D.new()
 	tail.mesh = _build_wedge_fin_mesh(Vector3(0.0, 0.0, 0.0), Vector3(-0.34, 0.14, 0.0), Vector3(-0.28, -0.04, 0.0), 0.07)
-	tail.position = Vector3(-0.54, 0.02, 0.0)
+	tail.position = Vector3.ZERO
 	tail.material_override = mat_wing_tip
-	_rig_root.add_child(tail)
+	_tail_group.add_child(tail)
 
 	# 7. Physically Accurate Dual Wingtip Vortex Wake Ribbons (pooled MultiMeshInstance3D)
 	var wake_mat := StandardMaterial3D.new()

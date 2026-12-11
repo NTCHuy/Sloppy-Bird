@@ -204,6 +204,7 @@ var _fp_clouds: Array[Node3D] = []
 var _fp_sky_top: Color = Color(0.18, 0.50, 0.84)
 var _fp_sky_mid: Color = Color(0.50, 0.80, 0.92)
 var _fp_sky_horizon: Color = Color(0.98, 0.84, 0.56)
+var _default_sun_transform: Transform3D
 
 # Gameplay entities & pooled caches
 const GHOST_DOT_COUNT := 12
@@ -235,7 +236,9 @@ func _ready() -> void:
 	_build_ghost_trajectory_arc()
 
 	cinema.setup(camera, bird)
+	_default_sun_transform = sun_light.transform
 	cinema.cutscene_finished.connect(_on_cutscene_finished)
+	cinema.freeplay_intro_env_updated.connect(_on_freeplay_intro_env_updated)
 	bird.bird_defeated.connect(_on_bird_defeated)
 	boss.phase_changed.connect(_on_boss_phase_changed)
 	boss.ring_resonated.connect(_on_boss_ring_resonated)
@@ -253,6 +256,8 @@ func start_title_backdrop() -> void:
 	_clear_dynamic_objects()
 	boss.visible = false
 	cinema.hide_iasa_facility()
+	cinema.hide_freeplay_intro(false)
+	sun_light.transform = _default_sun_transform
 	apply_planet_environment("earth")
 	bird.configure_for_planet(PlanetsData.get_planet("earth"), 0)
 	AudioDirector.set_rain_intensity(0.0)
@@ -280,6 +285,8 @@ func launch_planet(planet_id: String, mode: GameState.LaunchMode) -> void:
 	_clear_dynamic_objects()
 	boss.visible = false
 	cinema.hide_iasa_facility()
+	cinema.hide_freeplay_intro(false)
+	sun_light.transform = _default_sun_transform
 
 	apply_planet_environment(planet_id)
 	var suit_tier := GameState.get_suit_tier_for_planet(planet_id)
@@ -339,7 +346,7 @@ func launch_planet(planet_id: String, mode: GameState.LaunchMode) -> void:
 
 func retry_current_stage(from_boss_checkpoint: bool) -> void:
 	if is_freeplay:
-		launch_earth_freeplay()
+		launch_earth_freeplay(false)
 	elif from_boss_checkpoint and bool(current_planet.get("has_boss", false)):
 		launch_planet(current_planet_id, GameState.LaunchMode.BOSS_ENCOUNTER)
 	elif current_planet_id == "jupiter":
@@ -348,7 +355,7 @@ func retry_current_stage(from_boss_checkpoint: bool) -> void:
 		launch_planet(current_planet_id, GameState.LaunchMode.PLAY_CHAPTER)
 
 
-func launch_earth_freeplay() -> void:
+func launch_earth_freeplay(play_intro: bool = true) -> void:
 	is_freeplay = true
 	current_planet_id = "earth"
 	current_planet = PlanetsData.get_planet("earth")
@@ -364,22 +371,50 @@ func launch_earth_freeplay() -> void:
 	_clear_dynamic_objects()
 	boss.visible = false
 	cinema.hide_iasa_facility()
+	sun_light.transform = _default_sun_transform
 
 	apply_planet_environment("earth")
 	_coastal_world.visible = false
 	_space_world.visible = false
 	if _freeplay_backdrop:
-		_freeplay_backdrop.visible = true
+		_freeplay_backdrop.visible = not play_intro
 	_apply_freeplay_palette_immediate(0)
 	bird.configure_for_planet(current_planet, 0)
 	bird.global_position = Vector3(0.0, 1.0, 0.0)
 	_stage_start_x = 0.0
-	_next_obstacle_x = 18.0
+	# Pre-spawn opening chain of obstacles so Beat 4 reveals them alongside the "CLASSIC FLIGHT '13" billboard
+	for init_x in [18.0, 30.0, 42.0]:
+		_spawn_freeplay_obstacle(init_x, 0)
+	_next_obstacle_x = 54.0
 	_next_powerup_x = 34.0
 	_next_gust_x = 42.0
 	AudioDirector.set_planet_soundscape("earth")
 	freeplay_biome_changed.emit(0, str(FREEPLAY_BIOMES[0]["name"]), 0)
-	cinema.play_stage_intro(current_planet)
+	if play_intro:
+		cinema.play_freeplay_intro()
+	else:
+		cinema.show_freeplay_billboard()
+		cinema.play_stage_intro(current_planet)
+
+
+func _on_freeplay_intro_env_updated(sky_top: Color, sky_mid: Color, sky_horizon: Color, ground_col: Color, sun_dir: Vector3, sun_energy: float, show_backdrop: bool) -> void:
+	if _freeplay_backdrop:
+		_freeplay_backdrop.visible = show_backdrop
+	var env := world_env.environment
+	if env and env.sky and env.sky.sky_material is ShaderMaterial:
+		var sm := env.sky.sky_material as ShaderMaterial
+		sm.set_shader_parameter("zenith_color", sky_top)
+		sm.set_shader_parameter("mid_sky_color", sky_mid)
+		sm.set_shader_parameter("horizon_color", sky_horizon)
+		sm.set_shader_parameter("ground_color", ground_col)
+		sm.set_shader_parameter("sun_direction", sun_dir)
+		sm.set_shader_parameter("starfield_strength", 0.0)
+	if sun_light:
+		sun_light.light_energy = sun_energy
+		var dir := sun_dir.normalized()
+		var up_v := Vector3.UP if absf(dir.y) < 0.95 else Vector3.FORWARD
+		var origin := Vector3(0.0, 12.0, 10.0)
+		sun_light.look_at_from_position(origin, origin - dir * 10.0, up_v)
 
 
 func launch_inter_act_transition(dest_planet_id: String) -> void:
@@ -391,6 +426,8 @@ func launch_inter_act_transition(dest_planet_id: String) -> void:
 	_clear_dynamic_objects()
 	boss.visible = false
 	cinema.hide_iasa_facility()
+	cinema.hide_freeplay_intro(false)
+	sun_light.transform = _default_sun_transform
 
 	apply_planet_environment(dest_planet_id)
 	# Deep space transit: hide surface vistas, enable starfield, illuminate distant destination planet
@@ -833,6 +870,17 @@ func _begin_boss_encounter() -> void:
 
 func _on_cutscene_finished(kind: String) -> void:
 	match kind:
+		"freeplay_intro":
+			sun_light.transform = _default_sun_transform
+			sun_light.light_energy = float(current_planet.get("sun_energy", 1.9))
+			var env := world_env.environment
+			if env and env.sky and env.sky.sky_material is ShaderMaterial:
+				(env.sky.sky_material as ShaderMaterial).set_shader_parameter("sun_direction", Vector3(0.42, 0.34, -0.84))
+			_apply_freeplay_palette_immediate(0)
+			if _freeplay_backdrop:
+				_freeplay_backdrop.visible = true
+			cinema.enter_gameplay_lock(true)
+			is_running_stage = true
 		"prologue", "stage_intro", "lunar_retro_descent", "reentry_burn":
 			cinema.enter_gameplay_lock()
 			is_running_stage = true
