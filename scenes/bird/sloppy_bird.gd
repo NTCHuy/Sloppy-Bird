@@ -11,6 +11,8 @@ signal powerup_collected(kind: String)
 signal gyro_wind_deflected
 signal thermal_saturation_pulse(is_cryo: bool)
 signal critical_crosswind_alert(active: bool, strength: float)
+signal sonic_boom_triggered
+signal supersonic_state_changed(active: bool)
 signal telemetry_updated(telemetry: Dictionary)
 signal bird_defeated
 signal rcs_or_flap_triggered(is_rcs: bool)
@@ -37,10 +39,16 @@ var current_wind: Vector2 = Vector2.ZERO
 const SHIELD_MAX_DURATION := 12.0
 const GYRO_MAX_DURATION := 10.0
 const ION_MAX_DURATION := 8.5
+const SUPERSONIC_MAX_DURATION := 8.0
 const THERMAL_DRAIN_INTERVAL := 3.5
 var shield_timer: float = 0.0
 var gyro_timer: float = 0.0
 var ion_boost_timer: float = 0.0
+var supersonic_timer: float = 0.0
+var _supersonic_morph: float = 0.0
+var _sonic_boom_fired: bool = false
+var _sonic_boom_anim: float = 0.0
+var _pre_supersonic_suit_state: int = 0
 var in_vortex_zone: bool = false
 var thermal_mode: String = "none"
 var _thermal_drain_timer: float = 0.0
@@ -103,13 +111,19 @@ var _gyro_inner_ring: MeshInstance3D
 var _gyro_ring_mat: StandardMaterial3D
 var _plasma_shell: MeshInstance3D
 var _plasma_mat: ShaderMaterial
+var _main_rocket_nozzle: Node3D
+var _sonic_boom_cone: MeshInstance3D
+var _sonic_boom_cone_mat: StandardMaterial3D
+var _sonic_boom_ring: MeshInstance3D
+var _sonic_boom_ring_mat: StandardMaterial3D
 
-# Particle emitters (Act II+ / RCS)
+# Particle emitters (Act II+ / RCS / Supersonic)
 var _rcs_up_particles: GPUParticles3D
 var _rcs_brake_particles: GPUParticles3D
 var _ember_particles: GPUParticles3D
 var _booster_particles: GPUParticles3D
 var _vortex_rip_particles: GPUParticles3D
+var _supersonic_flame_particles: GPUParticles3D
 
 
 func _ready() -> void:
@@ -129,6 +143,19 @@ func configure_for_planet(planet_data: Dictionary, _suit_tier: int = 0) -> void:
 	shield_timer = 0.0
 	gyro_timer = 0.0
 	ion_boost_timer = 0.0
+	supersonic_timer = 0.0
+	_supersonic_morph = 0.0
+	_sonic_boom_fired = false
+	_sonic_boom_anim = 0.0
+	if _main_rocket_nozzle:
+		_main_rocket_nozzle.visible = false
+	if _sonic_boom_cone:
+		_sonic_boom_cone.visible = false
+	if _sonic_boom_ring:
+		_sonic_boom_ring.visible = false
+	if _supersonic_flame_particles:
+		_supersonic_flame_particles.emitting = false
+	AudioDirector.set_supersonic_roar(0.0)
 	_external_gust = Vector2.ZERO
 	_gust_strength = 0.0
 	_was_in_critical_gust = false
@@ -187,6 +214,14 @@ func apply_suit_state(state: int) -> void:
 			_gyro_gimbal_root.visible = false
 		if _plasma_shell:
 			_plasma_shell.visible = false
+		if _main_rocket_nozzle:
+			_main_rocket_nozzle.visible = false
+		if _sonic_boom_cone:
+			_sonic_boom_cone.visible = false
+		if _sonic_boom_ring:
+			_sonic_boom_ring.visible = false
+		if _supersonic_flame_particles:
+			_supersonic_flame_particles.emitting = false
 		if _booster_particles:
 			_booster_particles.emitting = false
 		if _ember_particles:
@@ -399,14 +434,59 @@ func apply_powerup(kind: String) -> void:
 			gyro_timer = GYRO_MAX_DURATION
 		"ion_boost":
 			ion_boost_timer = ION_MAX_DURATION
+		"iasa_full_suit":
+			if supersonic_timer <= 0.0:
+				_pre_supersonic_suit_state = _suit_state
+			supersonic_timer = SUPERSONIC_MAX_DURATION
+			_sonic_boom_fired = false
+			_sonic_boom_anim = 0.0
+			apply_suit_state(GameState.SuitState.ARMORED_EVA)
+			if _main_rocket_nozzle:
+				_main_rocket_nozzle.visible = true
+			if _supersonic_flame_particles:
+				_supersonic_flame_particles.emitting = true
+			AudioDirector.play_orbital_ignition()
+			supersonic_state_changed.emit(true)
 	AudioDirector.play_powerup()
 	_powerup_emit_accum = 0.0
 	powerup_collected.emit(kind)
 	_emit_powerups()
 
 
+func is_supersonic() -> bool:
+	return supersonic_timer > 0.0
+
+
+func _get_supersonic_speed_ratio() -> float:
+	if supersonic_timer <= 0.0:
+		return 0.0
+	var elapsed := SUPERSONIC_MAX_DURATION - supersonic_timer
+	var ramp_up := clampf(elapsed / 0.72, 0.0, 1.0)
+	var ramp_dn := clampf(supersonic_timer / 0.80, 0.0, 1.0)
+	return minf(ramp_up, ramp_dn)
+
+
+func _end_supersonic_suit() -> void:
+	supersonic_timer = 0.0
+	_sonic_boom_fired = false
+	_sonic_boom_anim = 0.0
+	if _main_rocket_nozzle:
+		_main_rocket_nozzle.visible = false
+	if _sonic_boom_cone:
+		_sonic_boom_cone.visible = false
+	if _sonic_boom_ring:
+		_sonic_boom_ring.visible = false
+	if _supersonic_flame_particles:
+		_supersonic_flame_particles.emitting = false
+	AudioDirector.set_supersonic_roar(0.0)
+	invuln_timer = maxf(invuln_timer, 1.25)
+	apply_suit_state(_pre_supersonic_suit_state)
+	supersonic_state_changed.emit(false)
+	_emit_powerups()
+
+
 func take_damage(bounce_dir_y: float = 0.0, from_heat: bool = false) -> bool:
-	if not is_gameplay_active or invuln_timer > 0.0:
+	if not is_gameplay_active or invuln_timer > 0.0 or supersonic_timer > 0.0:
 		return false
 
 	if shield_timer > 0.0:
@@ -440,7 +520,9 @@ func predict_trajectory_points(num_steps: int = 18, step_dt: float = 0.055) -> P
 	var is_airless := bool(planet.get("airless", false))
 	var max_fall := float(planet.get("max_fall_speed", 11.2))
 	var pace := GameState.get_effective_pace_multiplier()
-	var cruise := float(planet.get("cruise_speed", 7.8)) * (1.28 if ion_boost_timer > 0.0 else 1.0) * pace
+	var super_ratio := _get_supersonic_speed_ratio()
+	var speed_mult := lerpf(1.28 if ion_boost_timer > 0.0 else 1.0, 2.20, super_ratio)
+	var cruise := float(planet.get("cruise_speed", 7.8)) * speed_mult * pace
 	var cd_mult := 0.72 if ion_boost_timer > 0.0 else 1.0
 	var wind_damp := 0.0 if gyro_timer > 0.0 else 1.0
 
@@ -479,8 +561,14 @@ func _update_timers(delta: float) -> void:
 		gyro_timer = maxf(gyro_timer - delta, 0.0)
 	if ion_boost_timer > 0.0:
 		ion_boost_timer = maxf(ion_boost_timer - delta, 0.0)
-	var any_active := (shield_timer > 0.0) or (gyro_timer > 0.0) or (ion_boost_timer > 0.0)
-	var sig := "%d|%d|%d" % [ceili(shield_timer), ceili(gyro_timer), ceili(ion_boost_timer)]
+	if supersonic_timer > 0.0:
+		supersonic_timer = maxf(supersonic_timer - delta, 0.0)
+		if supersonic_timer <= 0.0:
+			_end_supersonic_suit()
+	if _sonic_boom_anim > 0.0:
+		_sonic_boom_anim = maxf(_sonic_boom_anim - delta * 1.45, 0.0)
+	var any_active := (shield_timer > 0.0) or (gyro_timer > 0.0) or (ion_boost_timer > 0.0) or (supersonic_timer > 0.0)
+	var sig := "%d|%d|%d|%d" % [ceili(shield_timer), ceili(gyro_timer), ceili(ion_boost_timer), ceili(supersonic_timer)]
 	if any_active:
 		_powerup_emit_accum += delta
 		if _powerup_emit_accum >= 0.10 or sig != _last_powerup_sig:
@@ -499,7 +587,9 @@ func _step_planetary_physics(delta: float) -> void:
 	var is_airless := bool(planet.get("airless", false))
 	var max_fall := float(planet.get("max_fall_speed", 11.2))
 	var pace := GameState.get_effective_pace_multiplier()
-	var cruise := float(planet.get("cruise_speed", 7.8)) * (1.28 if ion_boost_timer > 0.0 else 1.0) * pace
+	var super_ratio := _get_supersonic_speed_ratio()
+	var speed_mult := lerpf(1.28 if ion_boost_timer > 0.0 else 1.0, 2.20, super_ratio)
+	var cruise := float(planet.get("cruise_speed", 7.8)) * speed_mult * pace
 
 	velocity.y -= g_world * delta
 
@@ -529,7 +619,7 @@ func _step_planetary_physics(delta: float) -> void:
 		if gust_active_unshielded:
 			raw_wind += Vector2(_external_gust.x, _external_gust.y + sin(_time * 15.0) * 3.8 * _gust_strength)
 
-		if gyro_timer > 0.0:
+		if gyro_timer > 0.0 or supersonic_timer > 0.0:
 			# 100% nullification of crosswind gusts, turbulence jitter, & boss vortex suction
 			current_wind = Vector2.ZERO
 			if _vortex_rip_particles:
@@ -618,8 +708,15 @@ func _step_planetary_physics(delta: float) -> void:
 		_plasma_mat.set_shader_parameter("heat_intensity", _reentry_heat_override)
 
 	var disp_spd: Dictionary = PlanetsData.compute_display_airspeed_kmh(
-		planet, velocity, current_wind, ion_boost_timer > 0.0, _gust_strength > 0.15 and gyro_timer <= 0.0
+		planet, velocity, current_wind, ion_boost_timer > 0.0, _gust_strength > 0.15 and gyro_timer <= 0.0 and supersonic_timer <= 0.0, super_ratio
 	)
+	var disp_kmh := float(disp_spd["kmh"])
+	AudioDirector.set_supersonic_roar(super_ratio * 0.95)
+	if supersonic_timer > 0.0 and disp_kmh >= 1235.0 and not _sonic_boom_fired:
+		_sonic_boom_fired = true
+		_sonic_boom_anim = 1.0
+		AudioDirector.play_sonic_boom()
+		sonic_boom_triggered.emit()
 	telemetry_updated.emit({
 		"planet_name": str(planet.get("name", "Earth")),
 		"gravity": g_real,
@@ -631,10 +728,12 @@ func _step_planetary_physics(delta: float) -> void:
 		"thermal_mode": thermal_mode,
 		"thermal_saturated": (heat_level >= 0.999 and shield_timer <= 0.0),
 		"speed": velocity.length(),
-		"speed_kmh": float(disp_spd["kmh"]),
+		"speed_kmh": disp_kmh,
 		"speed_max_kmh": float(disp_spd["max_scale"]),
+		"supersonic": supersonic_timer > 0.0,
+		"mach": disp_kmh / 1234.8,
 		"altitude_km": clampf((global_position.y - PlanetsData.FLIGHT_FLOOR_Y) * 1.9, 0.0, 26.0),
-		"in_gust": (_gust_strength > 0.15 and gyro_timer <= 0.0),
+		"in_gust": (_gust_strength > 0.15 and gyro_timer <= 0.0 and supersonic_timer <= 0.0),
 		"wind": current_wind,
 		"airless": is_airless,
 	})
@@ -644,12 +743,19 @@ func _update_visual_rig(delta: float) -> void:
 	if _rig_root == null:
 		return
 
+	var target_morph := 1.0 if supersonic_timer > 0.0 else 0.0
+	_supersonic_morph = lerpf(_supersonic_morph, target_morph, clampf(delta * 7.5, 0.0, 1.0))
+
 	var growth_scale := Vector3(0.56, 0.66, 0.66).lerp(Vector3.ONE, _growth_stage)
+	var sleek_scale := Vector3.ONE.lerp(Vector3(1.26, 0.80, 0.82), _supersonic_morph)
 	if _squish_amount > 0.001:
 		var sq := Vector3(lerpf(1.0, 0.52, _squish_amount), lerpf(1.0, 1.24, _squish_amount), lerpf(1.0, 1.28, _squish_amount))
-		_rig_root.scale = _rig_root.scale.lerp(growth_scale * sq, clampf(delta * 18.0, 0.0, 1.0))
+		_rig_root.scale = _rig_root.scale.lerp(growth_scale * sleek_scale * sq, clampf(delta * 18.0, 0.0, 1.0))
 	else:
-		_rig_root.scale = _rig_root.scale.lerp(growth_scale, clampf(delta * 12.0, 0.0, 1.0))
+		_rig_root.scale = _rig_root.scale.lerp(growth_scale * sleek_scale, clampf(delta * 12.0, 0.0, 1.0))
+
+	if _head_group and _growth_stage > 0.98:
+		_head_group.position = Vector3(0.34, 0.24, 0.0).lerp(Vector3(0.42, 0.16, 0.0), _supersonic_morph)
 
 	if is_gameplay_active:
 		var target_pitch := clampf(atan2(velocity.y, maxf(velocity.x, 3.0)), -0.54, 0.48)
@@ -693,14 +799,41 @@ func _update_visual_rig(delta: float) -> void:
 			_right_wing_pivot.rotation.x = lerpf(_right_wing_pivot.rotation.x, -0.12, clampf(delta * 16.0, 0.0, 1.0))
 			_right_wing_pivot.rotation.y = lerpf(_right_wing_pivot.rotation.y, -_wing_splay_override, clampf(delta * 16.0, 0.0, 1.0))
 	else:
+		var delta_sweep := -0.30 * clampf(_reentry_heat_override, 0.0, 1.0) - 0.68 * _supersonic_morph
+		var eff_wing_rot := lerpf(wing_rot, -0.08 + sin(_time * 28.0) * 0.02, _supersonic_morph)
 		if _left_wing_pivot:
-			_left_wing_pivot.rotation.x = wing_rot
-			_left_wing_pivot.rotation.y = lerpf(_left_wing_pivot.rotation.y, -0.30 * clampf(_reentry_heat_override, 0.0, 1.0), clampf(delta * 12.0, 0.0, 1.0))
+			_left_wing_pivot.rotation.x = eff_wing_rot
+			_left_wing_pivot.rotation.y = lerpf(_left_wing_pivot.rotation.y, delta_sweep, clampf(delta * 12.0, 0.0, 1.0))
 		if _right_wing_pivot:
-			_right_wing_pivot.rotation.x = -wing_rot
-			_right_wing_pivot.rotation.y = lerpf(_right_wing_pivot.rotation.y, 0.30 * clampf(_reentry_heat_override, 0.0, 1.0), clampf(delta * 12.0, 0.0, 1.0))
+			_right_wing_pivot.rotation.x = -eff_wing_rot
+			_right_wing_pivot.rotation.y = lerpf(_right_wing_pivot.rotation.y, -delta_sweep, clampf(delta * 12.0, 0.0, 1.0))
 
-	_rig_root.visible = (invuln_timer <= 0.0) or (int(invuln_timer * 16.0) % 2 == 0)
+	_rig_root.visible = (invuln_timer <= 0.0) or (supersonic_timer > 0.0) or (int(invuln_timer * 16.0) % 2 == 0)
+
+	# Supersonic Prandtl-Glauert Vapor Cone & Shockwave Ring animation
+	if _main_rocket_nozzle:
+		_main_rocket_nozzle.visible = (supersonic_timer > 0.0)
+	if _supersonic_flame_particles:
+		_supersonic_flame_particles.emitting = (supersonic_timer > 0.0)
+	if _sonic_boom_cone and _sonic_boom_cone_mat:
+		var super_ratio_v := _get_supersonic_speed_ratio()
+		var show_cone := (_sonic_boom_fired and supersonic_timer > 0.0 and super_ratio_v > 0.62) or (_sonic_boom_anim > 0.02)
+		_sonic_boom_cone.visible = show_cone
+		if show_cone:
+			var snap_t := 1.0 - _sonic_boom_anim
+			var shimmer := 0.85 + 0.15 * sin(_time * 36.0)
+			var cone_alpha := clampf((0.26 * super_ratio_v + 0.48 * _sonic_boom_anim) * shimmer, 0.0, 0.72)
+			_sonic_boom_cone_mat.albedo_color = Color(0.84, 0.96, 1.0, cone_alpha)
+			var cone_sc := lerpf(0.75, 1.18, snap_t) if _sonic_boom_anim > 0.01 else (0.98 + 0.05 * sin(_time * 24.0))
+			_sonic_boom_cone.scale = Vector3(cone_sc, 1.0, cone_sc)
+	if _sonic_boom_ring and _sonic_boom_ring_mat:
+		_sonic_boom_ring.visible = (_sonic_boom_anim > 0.01)
+		if _sonic_boom_ring.visible:
+			var expand := 1.0 - _sonic_boom_anim
+			var r_sc := lerpf(0.65, 2.95, expand)
+			_sonic_boom_ring.scale = Vector3(r_sc, r_sc, r_sc)
+			_sonic_boom_ring.position.x = lerpf(0.28, -1.65, expand)
+			_sonic_boom_ring_mat.albedo_color = Color(0.92, 0.98, 1.0, clampf(_sonic_boom_anim * 0.88, 0.0, 0.88))
 
 	if _suit_state != GameState.SuitState.BARE:
 		if _shield_bubble:
@@ -954,6 +1087,84 @@ func _build_procedural_rig() -> void:
 		pod.rotation = Vector3(0.0, 0.0, 1.35)
 		pod.material_override = pod_mat
 		_thruster_pack.add_child(pod)
+
+	# Supersonic Main Rocket Thruster Nozzle + Prandtl-Glauert Vapor Cone & Sonic Boom Ring
+	_main_rocket_nozzle = Node3D.new()
+	_main_rocket_nozzle.name = "MainRocketNozzle"
+	_main_rocket_nozzle.visible = false
+	_suit_root.add_child(_main_rocket_nozzle)
+
+	var noz_mat := _make_toon_mat(Color(0.24, 0.28, 0.36), 0.60, 0.16)
+	var noz_ring_mat := _make_toon_mat(Color(0.98, 0.78, 0.26), 0.70, 0.30)
+	var noz_core_mat := _make_unshaded_mat(Color(1.0, 0.88, 0.42), 0.98)
+
+	var bell := MeshInstance3D.new()
+	var bc := CylinderMesh.new()
+	bc.top_radius = 0.14
+	bc.bottom_radius = 0.24
+	bc.height = 0.46
+	bc.radial_segments = 16
+	bell.mesh = bc
+	bell.position = Vector3(-0.66, 0.02, 0.0)
+	bell.rotation = Vector3(0.0, 0.0, -PI * 0.5)
+	bell.material_override = noz_mat
+	_main_rocket_nozzle.add_child(bell)
+
+	var noz_collar := MeshInstance3D.new()
+	var col_c := CylinderMesh.new()
+	col_c.top_radius = 0.19
+	col_c.bottom_radius = 0.19
+	col_c.height = 0.12
+	col_c.radial_segments = 16
+	noz_collar.mesh = col_c
+	noz_collar.position = Vector3(-0.46, 0.02, 0.0)
+	noz_collar.rotation = Vector3(0.0, 0.0, -PI * 0.5)
+	noz_collar.material_override = noz_ring_mat
+	_main_rocket_nozzle.add_child(noz_collar)
+
+	var core_glow := MeshInstance3D.new()
+	var cg_s := SphereMesh.new()
+	cg_s.radius = 0.16
+	cg_s.height = 0.32
+	core_glow.mesh = cg_s
+	core_glow.position = Vector3(-0.88, 0.02, 0.0)
+	core_glow.scale = Vector3(1.5, 0.85, 0.85)
+	core_glow.material_override = noz_core_mat
+	_main_rocket_nozzle.add_child(core_glow)
+
+	_sonic_boom_cone = MeshInstance3D.new()
+	_sonic_boom_cone.name = "PrandtlGlauertCone"
+	_sonic_boom_cone.visible = false
+	var cone_mesh := CylinderMesh.new()
+	cone_mesh.top_radius = 0.08
+	cone_mesh.bottom_radius = 1.62
+	cone_mesh.height = 1.90
+	cone_mesh.radial_segments = 24
+	cone_mesh.cap_top = false
+	cone_mesh.cap_bottom = false
+	_sonic_boom_cone.mesh = cone_mesh
+	_sonic_boom_cone.position = Vector3(-0.22, 0.04, 0.0)
+	_sonic_boom_cone.rotation = Vector3(0.0, 0.0, -PI * 0.5)
+	_sonic_boom_cone_mat = _make_unshaded_mat(Color(0.84, 0.96, 1.0), 0.38)
+	_sonic_boom_cone_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_sonic_boom_cone.material_override = _sonic_boom_cone_mat
+	_suit_root.add_child(_sonic_boom_cone)
+
+	_sonic_boom_ring = MeshInstance3D.new()
+	_sonic_boom_ring.name = "SonicBoomRing"
+	_sonic_boom_ring.visible = false
+	var sb_torus := TorusMesh.new()
+	sb_torus.inner_radius = 0.92
+	sb_torus.outer_radius = 1.08
+	sb_torus.rings = 28
+	sb_torus.ring_segments = 8
+	_sonic_boom_ring.mesh = sb_torus
+	_sonic_boom_ring.position = Vector3(0.20, 0.04, 0.0)
+	_sonic_boom_ring.rotation = Vector3(0.0, 0.0, PI * 0.5)
+	_sonic_boom_ring_mat = _make_unshaded_mat(Color(0.92, 0.98, 1.0), 0.78)
+	_sonic_boom_ring_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_sonic_boom_ring.material_override = _sonic_boom_ring_mat
+	_suit_root.add_child(_sonic_boom_ring)
 
 	# Act II+ Power-Up Visuals & Plasma Bow-Shock Shell
 	_shield_bubble = MeshInstance3D.new()
@@ -1284,6 +1495,14 @@ func _build_particles() -> void:
 	_vortex_rip_particles.position = Vector3(0.45, 0.0, 0.0)
 	_rig_root.add_child(_vortex_rip_particles)
 
+	_supersonic_flame_particles = _make_particle_emitter(
+		Color(1.0, 0.64, 0.16, 0.96),
+		Vector3(-1.0, 0.0, 0.0),
+		15.5, 0.34, 0.18, 28, false
+	)
+	_supersonic_flame_particles.position = Vector3(-0.92, 0.02, 0.0)
+	_rig_root.add_child(_supersonic_flame_particles)
+
 
 func _make_particle_emitter(
 	col: Color,
@@ -1429,4 +1648,5 @@ func _emit_powerups() -> void:
 		"aerogel_shield": shield_timer,
 		"gyro_stabilizer": gyro_timer,
 		"ion_boost": ion_boost_timer,
+		"iasa_full_suit": supersonic_timer,
 	})

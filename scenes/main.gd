@@ -4,11 +4,13 @@ extends Node
 
 const SettingsModalScript = preload("res://ui/settings_modal.gd")
 const DebugOverlayScript = preload("res://ui/debug_overlay.gd")
+const LoadingScreenScript = preload("res://ui/loading_screen.gd")
 
 @onready var stage: PlanetStage = $PlanetStage
 @onready var hud: GameHUD = $HUD
 @onready var title_screen: TitleScreen = $TitleScreen
 @onready var settings_modal: SettingsModalScript = $SettingsModal
+@onready var loading_screen: LoadingScreenScript = $LoadingScreen
 
 
 func _ready() -> void:
@@ -63,18 +65,20 @@ func _on_play_story() -> void:
 
 func _on_freeplay_requested() -> void:
 	GameState.start_earth_freeplay()
-	title_screen.visible = false
-	hud.hide_defeat()
-	hud.hide_freeplay_summary()
-	hud.hide_act_one_complete()
-	hud.hide_act_two_unlocked()
-	hud.hide_act_two_complete()
-	hud.hide_act_three_complete()
-	hud.set_hud_mode(false, true)
-	hud.set_high_score(GameState.get_high_score("freeplay_earth"))
-	hud.set_gameplay_pausable(false)
-	hud.set_hud_visible(false)
-	stage.launch_earth_freeplay()
+	loading_screen.begin_transition("freeplay", "res://scenes/world/planet_stage.tscn", func():
+		title_screen.visible = false
+		hud.hide_defeat()
+		hud.hide_freeplay_summary()
+		hud.hide_act_one_complete()
+		hud.hide_act_two_unlocked()
+		hud.hide_act_two_complete()
+		hud.hide_act_three_complete()
+		hud.set_hud_mode(false, true)
+		hud.set_high_score(GameState.get_high_score("freeplay_earth"))
+		hud.set_gameplay_pausable(false)
+		hud.set_hud_visible(false)
+		stage.launch_earth_freeplay()
+	)
 
 
 func _on_continue_story() -> void:
@@ -88,18 +92,21 @@ func _on_chapter_launch(planet_id: String, mode: GameState.LaunchMode) -> void:
 
 
 func _launch_current_state() -> void:
-	title_screen.visible = false
-	hud.hide_defeat()
-	hud.hide_freeplay_summary()
-	hud.hide_act_one_complete()
-	hud.hide_act_two_unlocked()
-	hud.hide_act_two_complete()
-	hud.hide_act_three_complete()
-	hud.set_hud_mode(GameState.is_act_one(GameState.current_planet_id), false)
-	hud.set_high_score(GameState.get_high_score(GameState.current_planet_id))
-	hud.set_gameplay_pausable(false)
-	hud.set_hud_visible(false)
-	stage.launch_planet(GameState.current_planet_id, GameState.launch_mode)
+	var theme := GameState.get_loading_theme_for_planet(GameState.current_planet_id, false)
+	loading_screen.begin_transition(theme, "res://scenes/world/planet_stage.tscn", func():
+		title_screen.visible = false
+		hud.hide_defeat()
+		hud.hide_freeplay_summary()
+		hud.hide_act_one_complete()
+		hud.hide_act_two_unlocked()
+		hud.hide_act_two_complete()
+		hud.hide_act_three_complete()
+		hud.set_hud_mode(GameState.is_act_one(GameState.current_planet_id), false)
+		hud.set_high_score(GameState.get_high_score(GameState.current_planet_id))
+		hud.set_gameplay_pausable(false)
+		hud.set_hud_visible(false)
+		stage.launch_planet(GameState.current_planet_id, GameState.launch_mode)
+	)
 
 
 func _on_cutscene_started(_kind: String, caption: String, subtitle: String, skippable: bool) -> void:
@@ -142,16 +149,18 @@ func _on_visor_hud_boot_triggered() -> void:
 func _on_launch_next_chapter(planet_id: String) -> void:
 	GameState.select_chapter_launch(planet_id, GameState.LaunchMode.PLAY_CHAPTER)
 	if planet_id == "moon":
-		title_screen.visible = false
-		hud.hide_defeat()
-		hud.hide_act_one_complete()
-		hud.hide_act_two_unlocked()
-		hud.hide_act_two_complete()
-		hud.hide_act_three_complete()
-		hud.set_act_one_mode(false)
-		hud.set_gameplay_pausable(false)
-		hud.set_hud_visible(false)
-		stage.launch_inter_act_transition("moon")
+		loading_screen.begin_transition("act2", "res://scenes/world/planet_stage.tscn", func():
+			title_screen.visible = false
+			hud.hide_defeat()
+			hud.hide_act_one_complete()
+			hud.hide_act_two_unlocked()
+			hud.hide_act_two_complete()
+			hud.hide_act_three_complete()
+			hud.set_act_one_mode(false)
+			hud.set_gameplay_pausable(false)
+			hud.set_hud_visible(false)
+			stage.launch_inter_act_transition("moon")
+		)
 	else:
 		_launch_current_state()
 
@@ -160,33 +169,45 @@ func _on_debug_jump_to_act(act_num: int) -> void:
 	if not OS.has_feature("debug"):
 		return
 	get_tree().paused = false
-	title_screen.visible = false
-	hud.hide_defeat()
-	hud.hide_freeplay_summary()
-	hud.hide_act_one_complete()
-	hud.hide_act_two_unlocked()
-	hud.hide_act_two_complete()
-	hud.hide_act_three_complete()
-	hud.hide_act_title_card()
 	if act_num <= 1:
 		GameState.select_chapter_launch("earth", GameState.LaunchMode.PLAY_CHAPTER)
 		_launch_current_state()
 	elif act_num == 2:
 		GameState.unlock_act_two()
 		GameState.select_chapter_launch("moon", GameState.LaunchMode.PLAY_CHAPTER)
-		hud.set_hud_mode(false, false)
-		hud.set_high_score(GameState.get_high_score("moon"))
-		hud.set_gameplay_pausable(false)
-		hud.set_hud_visible(false)
-		stage.launch_inter_act_transition("moon")
+		loading_screen.begin_transition("act2", "res://scenes/world/planet_stage.tscn", func():
+			title_screen.visible = false
+			hud.hide_defeat()
+			hud.hide_freeplay_summary()
+			hud.hide_act_one_complete()
+			hud.hide_act_two_unlocked()
+			hud.hide_act_two_complete()
+			hud.hide_act_three_complete()
+			hud.hide_act_title_card()
+			hud.set_hud_mode(false, false)
+			hud.set_high_score(GameState.get_high_score("moon"))
+			hud.set_gameplay_pausable(false)
+			hud.set_hud_visible(false)
+			stage.launch_inter_act_transition("moon")
+		)
 	else:
 		GameState.debug_unlock_all = true
 		GameState.select_chapter_launch("jupiter", GameState.LaunchMode.PLAY_CHAPTER)
-		hud.set_hud_mode(false, false)
-		hud.set_high_score(GameState.get_high_score("jupiter"))
-		hud.set_gameplay_pausable(false)
-		hud.set_hud_visible(false)
-		stage.launch_inter_act_transition("jupiter")
+		loading_screen.begin_transition("act3", "res://scenes/world/planet_stage.tscn", func():
+			title_screen.visible = false
+			hud.hide_defeat()
+			hud.hide_freeplay_summary()
+			hud.hide_act_one_complete()
+			hud.hide_act_two_unlocked()
+			hud.hide_act_two_complete()
+			hud.hide_act_three_complete()
+			hud.hide_act_title_card()
+			hud.set_hud_mode(false, false)
+			hud.set_high_score(GameState.get_high_score("jupiter"))
+			hud.set_gameplay_pausable(false)
+			hud.set_hud_visible(false)
+			stage.launch_inter_act_transition("jupiter")
+		)
 
 
 func _on_stage_cleared(planet_id: String, _score: int, has_next: bool) -> void:

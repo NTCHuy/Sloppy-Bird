@@ -28,6 +28,8 @@ var _rain_intensity: float = 0.0
 var _target_rain: float = 0.0
 var _plasma_intensity: float = 0.0
 var _target_plasma: float = 0.0
+var _supersonic_roar: float = 0.0
+var _target_supersonic_roar: float = 0.0
 var _lp_state: float = 0.0
 var _lp_state2: float = 0.0
 var _rain_lp: float = 0.0
@@ -74,6 +76,7 @@ func _process(delta: float) -> void:
 	_airspeed_wind = move_toward(_airspeed_wind, _target_airspeed_wind, delta * 2.4)
 	_rain_intensity = move_toward(_rain_intensity, _target_rain, delta * 1.2)
 	_plasma_intensity = move_toward(_plasma_intensity, _target_plasma, delta * 2.2)
+	_supersonic_roar = move_toward(_supersonic_roar, _target_supersonic_roar, delta * 2.6)
 	_ambient_gain = move_toward(_ambient_gain, _target_ambient_gain, delta * 0.6)
 	for i in range(mini(_chord_freqs.size(), _target_chord.size())):
 		_chord_freqs[i] = lerpf(_chord_freqs[i], _target_chord[i], clampf(delta * 1.5, 0.0, 1.0))
@@ -153,6 +156,43 @@ func set_airspeed(speed: float, is_airless: bool) -> void:
 
 func set_rain_intensity(amount: float) -> void:
 	_target_rain = clampf(amount, 0.0, 1.0)
+
+
+func set_supersonic_roar(intensity: float) -> void:
+	_target_supersonic_roar = clampf(intensity, 0.0, 1.2)
+
+
+func play_sonic_boom() -> void:
+	# Deep sub-bass Mach 1 pressure shockwave + sharp atmospheric crack + turbine resonance
+	_gust_boost = maxf(_gust_boost, 0.80)
+	_add_voice({
+		"type": "impact",
+		"freq": 105.0,
+		"freq_end": 26.0,
+		"age": 0.0,
+		"dur": 0.52,
+		"vol": 0.62,
+		"phase": 0.0,
+	})
+	_add_voice({
+		"type": "noise",
+		"freq": 0.9,
+		"freq_end": 0.12,
+		"age": 0.0,
+		"dur": 0.16,
+		"vol": 0.44,
+		"phase": 0.0,
+	})
+	_add_voice({
+		"type": "gust_roar",
+		"freq": 160.0,
+		"freq_end": 620.0,
+		"age": 0.0,
+		"dur": 0.85,
+		"vol": 0.36,
+		"phase": 0.0,
+		"lp": 0.0,
+	})
 
 
 func play_wind_gust_roar(intensity: float = 1.0) -> void:
@@ -413,13 +453,13 @@ func _fill_ambient_buffer() -> void:
 			pad += sin(_chord_phases[c]) * (0.28 if c < 2 else 0.18)
 		pad *= _ambient_gain * swell
 
-		# Filtered wind (base + airspeed rush) + Chapter 2 storm rain + plasma roar
-		var eff_wind := clampf(_wind_intensity + _airspeed_wind + _gust_boost, 0.0, 1.5)
+		# Filtered wind (base + airspeed rush) + Chapter 2 storm rain + plasma/supersonic roar
+		var eff_wind := clampf(_wind_intensity + _airspeed_wind + _gust_boost + _supersonic_roar * 0.55, 0.0, 1.8)
 		var white := _rng.randf_range(-1.0, 1.0)
-		var cutoff := clampf(0.03 + eff_wind * 0.13 + _plasma_intensity * 0.36, 0.02, 0.65)
+		var cutoff := clampf(0.03 + eff_wind * 0.13 + (_plasma_intensity + _supersonic_roar * 0.85) * 0.36, 0.02, 0.68)
 		_lp_state += cutoff * (white - _lp_state)
 		_lp_state2 += (cutoff * 0.65) * (_lp_state - _lp_state2)
-		var wind_sig := _lp_state2 * (eff_wind * 0.19 + _plasma_intensity * 0.42)
+		var wind_sig := _lp_state2 * (eff_wind * 0.19 + _plasma_intensity * 0.42 + _supersonic_roar * 0.32)
 		# Storm rain ambience: high-pass hiss + subtle soft raindrop micro-clicks
 		var rain_sig := 0.0
 		if _rain_intensity > 0.005:
@@ -427,8 +467,8 @@ func _fill_ambient_buffer() -> void:
 			var rain_hp := white - _rain_lp
 			var drop := 0.45 if _rng.randf() < 0.0028 else 0.0
 			rain_sig = (rain_hp * 0.14 + drop * _rng.randf_range(-0.4, 0.4)) * _rain_intensity
-		# Sub-rumble during plasma entry
-		var rumble := sin(_lfo_phase * 180.0) * _plasma_intensity * 0.18
+		# Sub-rumble during plasma entry or supersonic rocket flight
+		var rumble := sin(_lfo_phase * 180.0) * (_plasma_intensity * 0.18 + _supersonic_roar * 0.15)
 
 		var out := clampf(pad + wind_sig + rain_sig + rumble, -0.92, 0.92)
 		_ambient_playback.push_frame(Vector2(out, out))

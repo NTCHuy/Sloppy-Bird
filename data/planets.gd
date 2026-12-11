@@ -575,7 +575,13 @@ static func sample_wind_shear(planet: Dictionary, altitude_y: float) -> Vector2:
 	return wind
 
 
-static func compute_display_airspeed_kmh(planet: Dictionary, vel: Vector2, wind: Vector2, ion_boost: bool, in_gust: bool) -> Dictionary:
+static func compute_display_airspeed_kmh(planet: Dictionary, vel: Vector2, wind: Vector2, ion_boost: bool, in_gust: bool, supersonic_ratio: float = 0.0) -> Dictionary:
+	if supersonic_ratio > 0.001:
+		var sr := clampf(supersonic_ratio, 0.0, 1.0)
+		var dive_bonus := clampf(-vel.y / 12.0, -0.3, 1.0) * 140.0 * sr
+		var super_kmh := lerpf(58.0, 1520.0, sr * sr * (3.0 - 2.0 * sr)) + dive_bonus
+		return {"kmh": maxf(super_kmh, 58.0), "max_scale": 1800.0}
+
 	if bool(planet.get("airless", false)):
 		var vac_kmh := clampf(140.0 + (vel.length() / 11.5) * 140.0, 130.0, 290.0)
 		return {"kmh": vac_kmh, "max_scale": 320.0}

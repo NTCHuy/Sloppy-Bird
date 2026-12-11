@@ -42,6 +42,7 @@ var high_scores: Dictionary = {}
 var act_two_unlocked: bool = false
 var act_four_preview_unlocked: bool = false
 var is_freeplay_mode: bool = false
+var pipelines_prewarmed: bool = false
 
 # Hidden debug toggle (F12): never saved, never active by default.
 var debug_unlock_all: bool = false
@@ -101,6 +102,19 @@ func is_act_one(planet_id: String = "") -> bool:
 	var Planets = load("res://data/planets.gd")
 	var p: Dictionary = Planets.get_planet(pid)
 	return int(p.get("act", 1)) == 1
+
+
+func get_loading_theme_for_planet(planet_id: String, freeplay: bool = false) -> String:
+	if freeplay:
+		return "freeplay"
+	var Planets = load("res://data/planets.gd")
+	var p: Dictionary = Planets.get_planet(planet_id)
+	var act_num := int(p.get("act", 1))
+	if act_num <= 1:
+		return "act1"
+	elif act_num == 2:
+		return "act2"
+	return "act3"
 
 
 func is_debug_build() -> bool:

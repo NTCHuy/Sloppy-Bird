@@ -271,8 +271,18 @@ class _VisorCanvas extends Control:
 		var spd_c := Vector2(68.0, baseline_y)
 		var alt_c := Vector2(170.0, baseline_y)
 		var spd_ratio := clampf(speed_kmh / maxf(speed_max_kmh, 60.0), 0.0, 1.0)
-		_draw_half_dome_gauge(font, spd_c, 42.0, spd_ratio, "%d" % int(round(speed_kmh)), "KM/H", "SPEED", Color(0.32, 0.92, 1.0))
+		var is_mach := (speed_kmh >= 1235.0)
+		var spd_unit := "MACH %.2f" % (speed_kmh / 1234.8) if is_mach else "KM/H"
+		var spd_col := Color(1.0, 0.80, 0.24) if is_mach else Color(0.32, 0.92, 1.0)
+		_draw_half_dome_gauge(font, spd_c, 42.0, spd_ratio, "%d" % int(round(speed_kmh)), spd_unit, "SPEED", spd_col)
 		_draw_half_dome_gauge(font, alt_c, 42.0, clampf(altitude_km / 24.0, 0.0, 1.0), "%.1f" % altitude_km, "KM", "ALTITUDE", Color(0.45, 0.96, 0.78))
+
+		# Supersonic / Freeplay-Suited Callout Banner (when full JARVIS visor is off)
+		if (not show_iasa_visor) and callout_timer > 0.0 and not callout_text.is_empty():
+			var age_fp := callout_duration - callout_timer
+			var env_fp := clampf(age_fp / 0.15, 0.0, 1.0) * clampf(callout_timer / 0.35, 0.0, 1.0)
+			var cw := font.get_string_size(callout_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+			_draw_text_shadow(font, Vector2(center_x - cw * 0.5, 42.0), callout_text, 13, Color(callout_color.r, callout_color.g, callout_color.b, 0.96 * env_fp))
 
 		# 4. Clean Uninterrupted Stage Progress Arc Framing Lower-Center Score
 		var arc_span := clampf(vp.x - 460.0, 210.0, 420.0)
@@ -573,6 +583,7 @@ func update_powerups(timers: Dictionary) -> void:
 	var aero_lbl := "AEROGEL • CRYO SHIELD" if is_cryo else "AEROGEL • HEAT SHIELD"
 	var aero_col := Color(0.431, 0.922, 1.0) if is_cryo else Color(1.0, 0.722, 0.302)
 	var specs := [
+		["iasa_full_suit", "IASA SUIT • MACH 1+", 8.0, Color(1.0, 0.80, 0.24)],
 		["gyro_stabilizer", "GYRO • WIND LOCK", 10.0, Color(0.298, 0.910, 1.0)],
 		["aerogel_shield", aero_lbl, 12.0, aero_col],
 		["ion_boost", "ION BOOST • +LIFT", 8.5, Color(0.361, 1.0, 0.694)],
@@ -608,6 +619,10 @@ func show_powerup_callout(kind: String) -> void:
 		"nanobot_patch":
 			txt = "NANOBOT: +1 HULL"
 			col = Color(0.420, 1.0, 0.584)
+		"iasa_full_suit":
+			txt = "IASA FULL SUIT • MACH 1+ SUPERSONIC"
+			col = Color(1.0, 0.80, 0.24)
+			dur = 2.0
 	if not txt.is_empty():
 		_visor_canvas.callout_text = txt
 		_visor_canvas.callout_color = col

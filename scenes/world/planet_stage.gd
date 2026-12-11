@@ -190,6 +190,8 @@ var is_freeplay: bool = false
 var _freeplay_biome_idx: int = 0
 var _freeplay_biomes_visited: Dictionary = {}
 var _freeplay_last_dist_score: int = 0
+var _fp_next_suit_x: float = 78.0
+var _debris_particles: GPUParticles3D
 var _freeplay_backdrop: Node3D
 var _fp_bg_mat: StandardMaterial3D
 var _fp_mid_mat: StandardMaterial3D
@@ -234,12 +236,14 @@ func _ready() -> void:
 	_build_freeplay_environment()
 	_build_space_planetary_environment()
 	_build_ghost_trajectory_arc()
+	_build_debris_particles()
 
 	cinema.setup(camera, bird)
 	_default_sun_transform = sun_light.transform
 	cinema.cutscene_finished.connect(_on_cutscene_finished)
 	cinema.freeplay_intro_env_updated.connect(_on_freeplay_intro_env_updated)
 	bird.bird_defeated.connect(_on_bird_defeated)
+	bird.sonic_boom_triggered.connect(_on_sonic_boom_triggered)
 	boss.phase_changed.connect(_on_boss_phase_changed)
 	boss.ring_resonated.connect(_on_boss_ring_resonated)
 	boss.boss_calmed.connect(_on_boss_calmed)
@@ -387,6 +391,7 @@ func launch_earth_freeplay(play_intro: bool = true) -> void:
 		_spawn_freeplay_obstacle(init_x, 0)
 	_next_obstacle_x = 54.0
 	_next_powerup_x = 34.0
+	_fp_next_suit_x = _rng.randf_range(76.0, 96.0)
 	_next_gust_x = 42.0
 	AudioDirector.set_planet_soundscape("earth")
 	freeplay_biome_changed.emit(0, str(FREEPLAY_BIOMES[0]["name"]), 0)
@@ -778,6 +783,8 @@ func _process(delta: float) -> void:
 
 	var dist := maxf(bird.global_position.x - _stage_start_x, 0.0)
 	if is_freeplay:
+		if bird.is_supersonic():
+			cinema.trigger_shake(0.055)
 		var dist_m := int(round(dist * 4.5))
 		var new_biome := int(floor(dist / 115.0)) % FREEPLAY_BIOMES.size()
 		if new_biome != _freeplay_biome_idx:
@@ -790,12 +797,17 @@ func _process(delta: float) -> void:
 			score += (dist_pts - _freeplay_last_dist_score)
 			_freeplay_last_dist_score = dist_pts
 			score_changed.emit(score)
-		while _next_obstacle_x < bird.global_position.x + 32.0:
+		var fp_spawn_ahead := 44.0 if bird.is_supersonic() else 32.0
+		while _next_obstacle_x < bird.global_position.x + fp_spawn_ahead:
 			_spawn_freeplay_obstacle(_next_obstacle_x, _freeplay_biome_idx)
 			_next_obstacle_x += 12.0
-		if _next_powerup_x < bird.global_position.x + 26.0:
+		if _fp_next_suit_x < bird.global_position.x + 28.0 and not bird.is_supersonic():
+			_spawn_powerup(_fp_next_suit_x, "iasa_full_suit")
+			_fp_next_suit_x += _rng.randf_range(155.0, 215.0)
+		elif _next_powerup_x < bird.global_position.x + 26.0:
 			var fp_kinds := ["gyro_stabilizer", "ion_boost", "nanobot_patch"]
-			_spawn_powerup(_next_powerup_x, fp_kinds[_rng.randi_range(0, fp_kinds.size() - 1)])
+			var pick_kind: String = fp_kinds[_rng.randi_range(0, fp_kinds.size() - 1)]
+			_spawn_powerup(_next_powerup_x, pick_kind)
 			_next_powerup_x += _rng.randf_range(30.0, 44.0)
 		if bool(FREEPLAY_BIOMES[_freeplay_biome_idx].get("gusty", false)) and _next_gust_x < bird.global_position.x + 30.0:
 			_spawn_gust_zone(_next_gust_x, _rng.randf_range(0.75, 1.10))
@@ -1471,6 +1483,7 @@ func _init_act2_obstacle_cache() -> void:
 		"cryo_shield": Color(0.431, 0.922, 1.0),
 		"ion_boost": Color(0.361, 1.0, 0.694),
 		"nanobot_patch": Color(0.420, 1.0, 0.584),
+		"iasa_full_suit": Color(1.0, 0.80, 0.24),
 	}
 	for pkey in pu_colors.keys():
 		var pcol: Color = pu_colors[pkey]
@@ -1856,6 +1869,9 @@ func _spawn_powerup(x_pos: float, forced_kind: String = "") -> void:
 		"nanobot_patch":
 			col = Color(0.420, 1.0, 0.584)
 			emblem = "REPAIR"
+		"iasa_full_suit":
+			col = Color(1.0, 0.80, 0.24)
+			emblem = "IASA SUIT"
 
 	var root := Node3D.new()
 	var y_pos := _rng.randf_range(-2.4, 3.2)
@@ -1866,6 +1882,21 @@ func _spawn_powerup(x_pos: float, forced_kind: String = "") -> void:
 	ring.rotation = Vector3(PI * 0.5, 0.25, 0.0)
 	ring.material_override = _act2_mat_cache["pu_ring_%s" % mat_key]
 	root.add_child(ring)
+
+	if kind == "iasa_full_suit":
+		var orb := MeshInstance3D.new()
+		var osph := SphereMesh.new()
+		osph.radius = 0.36
+		osph.height = 0.72
+		orb.mesh = osph
+		orb.material_override = _make_unshaded_mat(Color(1.0, 0.88, 0.42, 0.88))
+		root.add_child(orb)
+		var ring2 := MeshInstance3D.new()
+		ring2.mesh = _act2_mesh_cache["pu_ring"]
+		ring2.scale = Vector3.ONE * 1.18
+		ring2.rotation = Vector3(0.35, 0.0, PI * 0.25)
+		ring2.material_override = _act2_mat_cache["pu_ring_gyro_stabilizer"]
+		root.add_child(ring2)
 
 	var disc := MeshInstance3D.new()
 	disc.mesh = _act2_mesh_cache["pu_disc"]
@@ -1944,10 +1975,16 @@ func _update_obstacles(delta: float) -> void:
 
 		if absf(bx - ox) < 0.80 + bird_r:
 			if by + bird_r > gy + hg:
-				if bird.take_damage(-1.0, false):
+				if bird.is_supersonic():
+					if ob["top"] != null and is_instance_valid(ob["top"]):
+						_smash_obstacle_half(ob, "top", Vector3(ox, by + 0.3, 0.0))
+				elif bird.take_damage(-1.0, false):
 					cinema.trigger_shake(0.18)
 			elif by - bird_r < gy - hg:
-				if bird.take_damage(1.0, false):
+				if bird.is_supersonic():
+					if ob["bot"] != null and is_instance_valid(ob["bot"]):
+						_smash_obstacle_half(ob, "bot", Vector3(ox, by - 0.3, 0.0))
+				elif bird.take_damage(1.0, false):
 					cinema.trigger_shake(0.18)
 
 		if ox < bx - 16.0:
@@ -1956,6 +1993,54 @@ func _update_obstacles(delta: float) -> void:
 					ob[key].queue_free()
 			_obstacles.remove_at(idx)
 		idx -= 1
+
+
+func _on_sonic_boom_triggered() -> void:
+	cinema.add_trauma(0.55)
+
+
+func _build_debris_particles() -> void:
+	_debris_particles = GPUParticles3D.new()
+	_debris_particles.name = "ObstacleSmashDebris"
+	_debris_particles.amount = 24
+	_debris_particles.lifetime = 0.65
+	_debris_particles.one_shot = true
+	_debris_particles.explosiveness = 0.92
+	_debris_particles.emitting = false
+	var pm := ParticleProcessMaterial.new()
+	pm.direction = Vector3(1.0, 0.35, 0.0)
+	pm.spread = 68.0
+	pm.initial_velocity_min = 6.0
+	pm.initial_velocity_max = 16.0
+	pm.gravity = Vector3(0.0, -14.0, 0.0)
+	pm.angular_velocity_min = -8.0
+	pm.angular_velocity_max = 8.0
+	pm.scale_min = 0.55
+	pm.scale_max = 1.45
+	_debris_particles.process_material = pm
+
+	var box := BoxMesh.new()
+	box.size = Vector3(0.28, 0.22, 0.24)
+	box.material = _make_flat_toon_mat(Color(0.88, 0.82, 0.68), 0.35)
+	_debris_particles.draw_pass_1 = box
+	add_child(_debris_particles)
+
+
+func _smash_obstacle_half(ob: Dictionary, key: String, impact_pos: Vector3) -> void:
+	var node: Node3D = ob[key]
+	if is_instance_valid(node):
+		node.queue_free()
+	ob[key] = null
+	if not bool(ob["scored"]):
+		ob["scored"] = true
+	score += 25
+	score_changed.emit(score)
+	if _debris_particles:
+		_debris_particles.global_position = impact_pos
+		_debris_particles.restart()
+		_debris_particles.emitting = true
+	AudioDirector.play_hull_hit()
+	cinema.add_trauma(0.24)
 
 
 func _update_powerups(delta: float) -> void:

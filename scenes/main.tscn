@@ -1,10 +1,11 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=7 format=3]
 
 [ext_resource type="Script" path="res://scenes/main.gd" id="1_main"]
 [ext_resource type="PackedScene" path="res://scenes/world/planet_stage.tscn" id="2_stage"]
 [ext_resource type="PackedScene" path="res://ui/hud.tscn" id="3_hud"]
 [ext_resource type="PackedScene" path="res://ui/title_screen.tscn" id="4_title"]
 [ext_resource type="PackedScene" path="res://ui/settings_modal.tscn" id="5_settings"]
+[ext_resource type="PackedScene" path="res://ui/loading_screen.tscn" id="6_loading"]
 
 [node name="Main" type="Node"]
 script = ExtResource("1_main")
@@ -16,3 +17,5 @@ script = ExtResource("1_main")
 [node name="TitleScreen" parent="." instance=ExtResource("4_title")]
 
 [node name="SettingsModal" parent="." instance=ExtResource("5_settings")]
+
+[node name="LoadingScreen" parent="." instance=ExtResource("6_loading")]
