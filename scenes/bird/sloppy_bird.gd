@@ -69,6 +69,12 @@ var _squish_amount: float = 0.0
 var _wing_splay_override: float = -1.0
 var _peck_tilt: float = 0.0
 var _growth_stage: float = 1.0
+var _head_look_yaw: float = 0.0
+var _head_look_pitch: float = 0.0
+var _squash_vec: Vector3 = Vector3.ONE
+var _prev_phys_pos: Vector3 = Vector3.ZERO
+var _curr_phys_pos: Vector3 = Vector3.ZERO
+var _visual_pos: Vector3 = Vector3.ZERO
 
 # Physically Accurate Dual Wingtip Vortex Wake (atmospheres) + Vacuum Plumes
 const WAKE_SAMPLES := 16
@@ -183,6 +189,7 @@ func configure_for_planet(planet_data: Dictionary, _suit_tier: int = 0) -> void:
 			(_ember_particles.process_material as ParticleProcessMaterial).color = Color(ecol.r, ecol.g, ecol.b, 0.95)
 
 	_reset_ribbon()
+	sync_visual_interpolation()
 	hull_changed.emit(current_hull, max_hull)
 	_emit_powerups()
 
@@ -305,8 +312,22 @@ func clear_cutscene_pose() -> void:
 	_squish_amount = 0.0
 	_peck_tilt = 0.0
 	_wing_splay_override = -1.0
+	_head_look_yaw = 0.0
+	_head_look_pitch = 0.0
+	_squash_vec = Vector3.ONE
+	if _head_group:
+		_head_group.rotation = Vector3.ZERO
 	if _rig_root:
 		_rig_root.scale = Vector3(0.56, 0.66, 0.66).lerp(Vector3.ONE, _growth_stage)
+
+
+func set_head_look(yaw: float, pitch: float) -> void:
+	_head_look_yaw = clampf(yaw, -0.75, 0.75)
+	_head_look_pitch = clampf(pitch, -0.55, 0.55)
+
+
+func set_squash_stretch(s: Vector3) -> void:
+	_squash_vec = Vector3(clampf(s.x, 0.45, 1.55), clampf(s.y, 0.45, 1.55), clampf(s.z, 0.45, 1.55))
 
 
 func set_growth_stage(t: float) -> void:
@@ -346,6 +367,7 @@ func set_cinematic_mode(cinematic: bool) -> void:
 		global_position.z = 0.0
 		rotation = Vector3.ZERO
 		velocity = Vector2(float(planet.get("cruise_speed", 7.8)), 1.6)
+	sync_visual_interpolation()
 
 
 func set_reentry_burn(intensity: float) -> void:
@@ -541,13 +563,41 @@ func predict_trajectory_points(num_steps: int = 18, step_dt: float = 0.055) -> P
 
 
 func _physics_process(delta: float) -> void:
-	_time += delta
 	_update_timers(delta)
-
 	if is_gameplay_active:
+		_prev_phys_pos = global_position
 		_step_planetary_physics(delta)
+		_curr_phys_pos = global_position
+	else:
+		_prev_phys_pos = global_position
+		_curr_phys_pos = global_position
+
+
+func _process(delta: float) -> void:
+	_time += delta
+	if is_gameplay_active:
+		var frac := clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
+		_visual_pos = _prev_phys_pos.lerp(_curr_phys_pos, frac)
+		if _rig_root:
+			_rig_root.position = _visual_pos - global_position
+	else:
+		_visual_pos = global_position
+		if _rig_root:
+			_rig_root.position = Vector3.ZERO
 	_update_visual_rig(delta)
 	_update_ribbon(delta)
+
+
+func sync_visual_interpolation() -> void:
+	_prev_phys_pos = global_position
+	_curr_phys_pos = global_position
+	_visual_pos = global_position
+	if _rig_root:
+		_rig_root.position = Vector3.ZERO
+
+
+func get_visual_position() -> Vector3:
+	return _visual_pos if is_gameplay_active else global_position
 
 
 func _update_timers(delta: float) -> void:
@@ -750,12 +800,15 @@ func _update_visual_rig(delta: float) -> void:
 	var sleek_scale := Vector3.ONE.lerp(Vector3(1.26, 0.80, 0.82), _supersonic_morph)
 	if _squish_amount > 0.001:
 		var sq := Vector3(lerpf(1.0, 0.52, _squish_amount), lerpf(1.0, 1.24, _squish_amount), lerpf(1.0, 1.28, _squish_amount))
-		_rig_root.scale = _rig_root.scale.lerp(growth_scale * sleek_scale * sq, clampf(delta * 18.0, 0.0, 1.0))
+		_rig_root.scale = _rig_root.scale.lerp(growth_scale * sleek_scale * _squash_vec * sq, clampf(delta * 18.0, 0.0, 1.0))
 	else:
-		_rig_root.scale = _rig_root.scale.lerp(growth_scale * sleek_scale, clampf(delta * 12.0, 0.0, 1.0))
+		_rig_root.scale = _rig_root.scale.lerp(growth_scale * sleek_scale * _squash_vec, clampf(delta * 12.0, 0.0, 1.0))
 
-	if _head_group and _growth_stage > 0.98:
-		_head_group.position = Vector3(0.34, 0.24, 0.0).lerp(Vector3(0.42, 0.16, 0.0), _supersonic_morph)
+	if _head_group:
+		if _growth_stage > 0.98:
+			_head_group.position = Vector3(0.34, 0.24, 0.0).lerp(Vector3(0.42, 0.16, 0.0), _supersonic_morph)
+		_head_group.rotation.y = lerpf(_head_group.rotation.y, _head_look_yaw, clampf(delta * 10.0, 0.0, 1.0))
+		_head_group.rotation.z = lerpf(_head_group.rotation.z, _head_look_pitch, clampf(delta * 10.0, 0.0, 1.0))
 
 	if is_gameplay_active:
 		var target_pitch := clampf(atan2(velocity.y, maxf(velocity.x, 3.0)), -0.54, 0.48)

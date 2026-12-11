@@ -272,7 +272,8 @@ func _add_playable_chapter_card(pid: String, p: Dictionary) -> void:
 
 	var play_btn := _make_pill_btn("Play")
 	play_btn.pressed.connect(func():
-		chapter_launch_requested.emit(pid, GameState.LaunchMode.PLAY_CHAPTER)
+		var lm := GameState.LaunchMode.STORY_PROLOGUE if pid == "earth" else GameState.LaunchMode.PLAY_CHAPTER
+		chapter_launch_requested.emit(pid, lm)
 	)
 	hb.add_child(play_btn)
 

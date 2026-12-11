@@ -190,7 +190,8 @@ var is_freeplay: bool = false
 var _freeplay_biome_idx: int = 0
 var _freeplay_biomes_visited: Dictionary = {}
 var _freeplay_last_dist_score: int = 0
-var _fp_next_suit_x: float = 78.0
+var _fp_obstacles_since_suit: int = 0
+var _fp_suit_min_obstacles: int = 30
 var _debris_particles: GPUParticles3D
 var _freeplay_backdrop: Node3D
 var _fp_bg_mat: StandardMaterial3D
@@ -311,7 +312,14 @@ func launch_planet(planet_id: String, mode: GameState.LaunchMode) -> void:
 	match mode:
 		GameState.LaunchMode.STORY_PROLOGUE:
 			_lunar_launchpad.visible = (planet_id == "moon")
-			if GameState.is_act_one(planet_id):
+			if planet_id == "earth":
+				GameState.set_suit_state(GameState.SuitState.BARE)
+				_coastal_world.visible = false
+				for init_x in [18.0, 30.2, 42.4]:
+					_spawn_obstacle_pair(init_x)
+				_next_obstacle_x = 54.6
+				cinema.play_story_prologue()
+			elif GameState.is_act_one(planet_id):
 				GameState.set_suit_state(GameState.SuitState.BARE)
 				cinema.play_stage_intro(current_planet)
 			else:
@@ -359,11 +367,10 @@ func retry_current_stage(from_boss_checkpoint: bool) -> void:
 		launch_planet(current_planet_id, GameState.LaunchMode.PLAY_CHAPTER)
 
 
-func launch_earth_freeplay(play_intro: bool = true) -> void:
+func launch_earth_freeplay(_play_intro: bool = false) -> void:
 	is_freeplay = true
 	current_planet_id = "earth"
 	current_planet = PlanetsData.get_planet("earth")
-	is_running_stage = false
 	in_boss_phase = false
 	_finale_spawned = false
 	score = 0
@@ -375,36 +382,46 @@ func launch_earth_freeplay(play_intro: bool = true) -> void:
 	_clear_dynamic_objects()
 	boss.visible = false
 	cinema.hide_iasa_facility()
+	cinema.hide_freeplay_intro(false)
 	sun_light.transform = _default_sun_transform
 
 	apply_planet_environment("earth")
 	_coastal_world.visible = false
 	_space_world.visible = false
 	if _freeplay_backdrop:
-		_freeplay_backdrop.visible = not play_intro
+		_freeplay_backdrop.visible = true
 	_apply_freeplay_palette_immediate(0)
 	bird.configure_for_planet(current_planet, 0)
 	bird.global_position = Vector3(0.0, 1.0, 0.0)
 	_stage_start_x = 0.0
-	# Pre-spawn opening chain of obstacles so Beat 4 reveals them alongside the "CLASSIC FLIGHT '13" billboard
 	for init_x in [18.0, 30.0, 42.0]:
 		_spawn_freeplay_obstacle(init_x, 0)
 	_next_obstacle_x = 54.0
 	_next_powerup_x = 34.0
-	_fp_next_suit_x = _rng.randf_range(76.0, 96.0)
+	_fp_obstacles_since_suit = 0
+	_fp_suit_min_obstacles = _rng.randi_range(28, 35)
 	_next_gust_x = 42.0
 	AudioDirector.set_planet_soundscape("earth")
 	freeplay_biome_changed.emit(0, str(FREEPLAY_BIOMES[0]["name"]), 0)
-	if play_intro:
-		cinema.play_freeplay_intro()
-	else:
-		cinema.show_freeplay_billboard()
-		cinema.play_stage_intro(current_planet)
+	if camera:
+		camera.global_position = Vector3(
+			CinemaDirector.GAMEPLAY_CAM_OFFSET.x,
+			clampf(1.0 * 0.18 + CinemaDirector.GAMEPLAY_CAM_OFFSET.y, -1.0, 1.5),
+			CinemaDirector.GAMEPLAY_CAM_OFFSET.z
+		)
+		camera.fov = CinemaDirector.GAMEPLAY_FOV
+		camera.look_at(Vector3(CinemaDirector.GAMEPLAY_LOOK_OFFSET.x, clampf(1.0 * 0.14 + CinemaDirector.GAMEPLAY_LOOK_OFFSET.y, -1.0, 1.4), 0.0), Vector3.UP)
+	cinema.enter_gameplay_lock(true)
+	is_running_stage = true
 
 
 func _on_freeplay_intro_env_updated(sky_top: Color, sky_mid: Color, sky_horizon: Color, ground_col: Color, sun_dir: Vector3, sun_energy: float, show_backdrop: bool) -> void:
-	if _freeplay_backdrop:
-		_freeplay_backdrop.visible = show_backdrop
+	if is_freeplay:
+		if _freeplay_backdrop:
+			_freeplay_backdrop.visible = show_backdrop
+	elif current_planet_id == "earth":
+		if _coastal_world:
+			_coastal_world.visible = show_backdrop
 	var env := world_env.environment
 	if env and env.sky and env.sky.sky_material is ShaderMaterial:
 		var sm := env.sky.sky_material as ShaderMaterial
@@ -724,14 +741,15 @@ func _process(delta: float) -> void:
 			if is_instance_valid(bmat):
 				bmat.albedo_color = b_col
 
+	var vis_x := bird.get_visual_position().x
 	if _coastal_world.visible:
-		_coastal_world.global_position.x = bird.global_position.x
+		_coastal_world.global_position.x = vis_x
 		_update_coastal_parallax(delta)
 	if _freeplay_backdrop and _freeplay_backdrop.visible:
-		_freeplay_backdrop.global_position.x = bird.global_position.x
+		_freeplay_backdrop.global_position.x = vis_x
 		_update_freeplay_parallax(delta)
 	if _space_world.visible:
-		_space_world.global_position.x = bird.global_position.x
+		_space_world.global_position.x = vis_x
 		if _planet_mesh:
 			_planet_mesh.visible = not (is_running_stage and current_planet_id in ["moon", "mars", "venus", "jupiter", "saturn", "uranus", "neptune"])
 		_update_space_parallax(delta)
@@ -800,15 +818,25 @@ func _process(delta: float) -> void:
 		var fp_spawn_ahead := 44.0 if bird.is_supersonic() else 32.0
 		while _next_obstacle_x < bird.global_position.x + fp_spawn_ahead:
 			_spawn_freeplay_obstacle(_next_obstacle_x, _freeplay_biome_idx)
+			_fp_obstacles_since_suit += 1
 			_next_obstacle_x += 12.0
-		if _fp_next_suit_x < bird.global_position.x + 28.0 and not bird.is_supersonic():
-			_spawn_powerup(_fp_next_suit_x, "iasa_full_suit")
-			_fp_next_suit_x += _rng.randf_range(155.0, 215.0)
-		elif _next_powerup_x < bird.global_position.x + 26.0:
-			var fp_kinds := ["gyro_stabilizer", "ion_boost", "nanobot_patch"]
-			var pick_kind: String = fp_kinds[_rng.randi_range(0, fp_kinds.size() - 1)]
-			_spawn_powerup(_next_powerup_x, pick_kind)
-			_next_powerup_x += _rng.randf_range(30.0, 44.0)
+		if _next_powerup_x < bird.global_position.x + 26.0:
+			var spawn_suit := false
+			if not bird.is_supersonic() and _fp_obstacles_since_suit >= _fp_suit_min_obstacles:
+				if _rng.randf() < 0.18:
+					spawn_suit = true
+				else:
+					_fp_suit_min_obstacles += _rng.randi_range(4, 7)
+			if spawn_suit:
+				_spawn_powerup(_next_powerup_x, "iasa_full_suit")
+				_fp_obstacles_since_suit = 0
+				_fp_suit_min_obstacles = _rng.randi_range(28, 35)
+				_next_powerup_x += _rng.randf_range(38.0, 52.0)
+			else:
+				var fp_kinds := ["gyro_stabilizer", "ion_boost", "nanobot_patch"]
+				var pick_kind: String = fp_kinds[_rng.randi_range(0, fp_kinds.size() - 1)]
+				_spawn_powerup(_next_powerup_x, pick_kind)
+				_next_powerup_x += _rng.randf_range(30.0, 44.0)
 		if bool(FREEPLAY_BIOMES[_freeplay_biome_idx].get("gusty", false)) and _next_gust_x < bird.global_position.x + 30.0:
 			_spawn_gust_zone(_next_gust_x, _rng.randf_range(0.75, 1.10))
 			_next_gust_x += _rng.randf_range(34.0, 52.0)
@@ -882,15 +910,20 @@ func _begin_boss_encounter() -> void:
 
 func _on_cutscene_finished(kind: String) -> void:
 	match kind:
-		"freeplay_intro":
+		"story_prologue", "freeplay_intro":
 			sun_light.transform = _default_sun_transform
 			sun_light.light_energy = float(current_planet.get("sun_energy", 1.9))
 			var env := world_env.environment
 			if env and env.sky and env.sky.sky_material is ShaderMaterial:
 				(env.sky.sky_material as ShaderMaterial).set_shader_parameter("sun_direction", Vector3(0.42, 0.34, -0.84))
-			_apply_freeplay_palette_immediate(0)
-			if _freeplay_backdrop:
-				_freeplay_backdrop.visible = true
+			if is_freeplay:
+				_apply_freeplay_palette_immediate(0)
+				if _freeplay_backdrop:
+					_freeplay_backdrop.visible = true
+			else:
+				apply_planet_environment("earth")
+				if _coastal_world:
+					_coastal_world.visible = true
 			cinema.enter_gameplay_lock(true)
 			is_running_stage = true
 		"prologue", "stage_intro", "lunar_retro_descent", "reentry_burn":
@@ -3286,13 +3319,7 @@ func _update_coastal_parallax(delta: float) -> void:
 	var scroll_base := maxf(bird.velocity.x, 3.0) if is_running_stage else (0.0 if cinema.mode == CinemaDirector.Mode.IASA_WINDOW_SLAM else 2.2)
 	bird.effective_scroll_speed = scroll_base
 	for layer in _hill_layers:
-		var tiles: Array = layer["tiles"]
-		var w: float = float(layer["width"])
-		var spd: float = float(layer["speed"])
-		for tile in tiles:
-			tile.position.x -= scroll_base * spd * delta
-			if tile.position.x < -w:
-				tile.position.x += w * 2.0
+		_scroll_tile_chain(layer["tiles"], float(layer["width"]), scroll_base * float(layer["speed"]), delta)
 	for wl in _wave_layers:
 		var wtiles: Array = wl["tiles"]
 		var ww: float = float(wl["width"])
@@ -3300,31 +3327,29 @@ func _update_coastal_parallax(delta: float) -> void:
 		var base_y: float = float(wl["base_y"])
 		var ph: float = float(wl["phase"])
 		var bob := sin(_anim_time * 1.9 + ph) * 0.07
+		_scroll_tile_chain(wtiles, ww, scroll_base * wspd, delta)
 		for tile in wtiles:
-			tile.position.x -= scroll_base * wspd * delta
 			tile.position.y = base_y + bob
-			if tile.position.x < -ww:
-				tile.position.x += ww * 2.0
 	for i in range(_ocean_shimmer_bars.size()):
 		var sb := _ocean_shimmer_bars[i]
 		sb.scale.x = 1.0 + sin(_anim_time * 1.6 + float(i) * 0.9) * 0.08
 	for cn in _coastal_clouds:
 		cn.position.x -= scroll_base * (0.14 if current_planet_id == "earth_gale" else 0.05) * delta
 		if cn.position.x < -46.0:
-			cn.position.x = 46.0
+			cn.position.x += 92.0
 	for br in _breeze_ribbons:
 		br.position.x -= (scroll_base * 0.85 + 3.0) * delta
 		if br.position.x < -24.0:
-			br.position.x = 26.0
+			br.position.x += 50.0
 	for fw in _fg_mist_wisps:
 		fw.position.x -= (scroll_base * 1.25 + 2.4) * delta
 		if fw.position.x < -28.0:
-			fw.position.x = 30.0
+			fw.position.x += 58.0
 	if _storm_fx_root and _storm_fx_root.visible:
 		for g in _gust_ribbons:
 			g.position.x -= 22.0 * delta
 			if g.position.x < -24.0:
-				g.position.x = 28.0
+				g.position.x += 52.0
 
 
 func _apply_coastal_palette(is_gale: bool) -> void:
@@ -3628,14 +3653,27 @@ func _update_space_parallax(delta: float) -> void:
 			wr.position.x = 24.0
 
 
-func _scroll_parallax_layer(layer: Dictionary, scroll_base: float, delta: float) -> void:
-	var tiles: Array = layer["tiles"]
-	var w: float = float(layer["width"])
-	var spd: float = float(layer["speed"])
+func _scroll_tile_chain(tiles: Array, chunk_width: float, speed_x: float, delta: float) -> void:
+	if tiles.is_empty():
+		return
+	var step := speed_x * delta
 	for tile in tiles:
-		tile.position.x -= scroll_base * spd * delta
-		if tile.position.x < -w:
-			tile.position.x += w * 2.0
+		tile.position.x -= step
+	var recycle_x := -chunk_width
+	for tile in tiles:
+		if tile.position.x < recycle_x:
+			var max_x := -1e9
+			for other in tiles:
+				if other != tile and other.position.x > max_x:
+					max_x = other.position.x
+			if max_x > -1e8:
+				tile.position.x = max_x + chunk_width
+			else:
+				tile.position.x += chunk_width * float(tiles.size())
+
+
+func _scroll_parallax_layer(layer: Dictionary, scroll_base: float, delta: float) -> void:
+	_scroll_tile_chain(layer["tiles"], float(layer["width"]), scroll_base * float(layer["speed"]), delta)
 
 
 func _spawn_gust_zone(x_pos: float, strength: float) -> void:
@@ -3923,14 +3961,11 @@ func _update_freeplay_parallax(delta: float) -> void:
 	for layer in _fp_layers:
 		_scroll_parallax_layer(layer, scroll, delta)
 	if _fp_city_skyline and _fp_city_skyline.visible:
-		for ctile in _fp_city_tiles:
-			ctile.position.x -= scroll * 0.26 * delta
-			if ctile.position.x < -96.0:
-				ctile.position.x += 192.0
+		_scroll_tile_chain(_fp_city_tiles, 96.0, scroll * 0.26, delta)
 	for cn in _fp_clouds:
 		cn.position.x -= scroll * 0.08 * delta
 		if cn.position.x < -46.0:
-			cn.position.x = 46.0
+			cn.position.x += 92.0
 
 
 func _spawn_freeplay_obstacle(x_pos: float, biome_idx: int) -> void:

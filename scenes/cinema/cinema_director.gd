@@ -106,6 +106,8 @@ func set_title_orbit() -> void:
 	hide_freeplay_intro(false)
 	if bird:
 		bird.set_growth_stage(1.0)
+		bird.set_head_look(0.0, 0.0)
+		bird.set_squash_stretch(Vector3.ONE)
 		bird.set_cinematic_mode(true)
 		bird.apply_suit_state(GameState.SuitState.BARE)
 		bird.set_reentry_burn(0.0)
@@ -128,6 +130,8 @@ func enter_gameplay_lock(instant: bool = false) -> void:
 	_skip_hold = 0.0
 	if bird:
 		bird.set_growth_stage(1.0)
+		bird.set_head_look(0.0, 0.0)
+		bird.set_squash_stretch(Vector3.ONE)
 		bird.set_reentry_burn(0.0)
 		bird.set_orbital_boost(false)
 		bird.set_vacuum_trail_mode(false)
@@ -597,21 +601,24 @@ func _process_title_orbit() -> void:
 
 
 func _process_gameplay_camera(delta: float) -> void:
+	var bp := bird.get_visual_position()
 	var target_pos := Vector3(
-		bird.global_position.x + GAMEPLAY_CAM_OFFSET.x,
-		clampf(bird.global_position.y * 0.18 + GAMEPLAY_CAM_OFFSET.y, -1.0, 1.5),
+		bp.x + GAMEPLAY_CAM_OFFSET.x,
+		clampf(bp.y * 0.18 + GAMEPLAY_CAM_OFFSET.y, -1.0, 1.5),
 		GAMEPLAY_CAM_OFFSET.z
 	)
 	var target_look := Vector3(
-		bird.global_position.x + GAMEPLAY_LOOK_OFFSET.x,
-		clampf(bird.global_position.y * 0.14 + GAMEPLAY_LOOK_OFFSET.y, -1.0, 1.4),
+		bp.x + GAMEPLAY_LOOK_OFFSET.x,
+		clampf(bp.y * 0.14 + GAMEPLAY_LOOK_OFFSET.y, -1.0, 1.4),
 		0.0
 	)
 	if _transition_blend < 0.999:
 		_apply_camera_pose(target_pos, target_look, GAMEPLAY_FOV)
 	else:
-		camera.global_position = camera.global_position.lerp(target_pos, clampf(delta * 9.0, 0.0, 1.0))
-		camera.fov = lerpf(camera.fov, GAMEPLAY_FOV, clampf(delta * 6.0, 0.0, 1.0))
+		var cam_k := 1.0 - exp(-10.0 * delta)
+		var fov_k := 1.0 - exp(-6.0 * delta)
+		camera.global_position = camera.global_position.lerp(target_pos, cam_k)
+		camera.fov = lerpf(camera.fov, GAMEPLAY_FOV, fov_k)
 		_apply_look_with_shake(target_look)
 
 
@@ -684,14 +691,16 @@ func _process_transit(delta: float) -> void:
 
 func _process_inter_act_transit(delta: float) -> void:
 	var t := clampf(_elapsed / _duration, 0.0, 1.0)
-	var k := _ease_in_out_cubic(t)
+	var k := _ease_in_out_quint(t)
 	bird.global_position += Vector3(3.8 * delta, sin(t * PI) * 0.35 * delta, 0.0)
 	bird.rotation = Vector3(sin(t * TAU) * 0.08, 0.0, 0.04)
-	var cam_offset := Vector3(lerpf(-5.6, -4.4, k), lerpf(1.6, 1.2, k), lerpf(8.8, 7.2, k))
+	bird.set_head_look(-0.18 * sin(t * PI), 0.06 * cos(t * PI))
+	var cam_offset := Vector3(lerpf(-5.8, -4.2, k), lerpf(1.75, 1.15, k), lerpf(9.0, 6.8, k)) + _aero_sway(_elapsed, 0.06)
+	# Rule-of-thirds framing: bird on left third, destination planet looming in right two-thirds
 	_apply_camera_pose(
 		bird.global_position + cam_offset,
-		bird.global_position + Vector3(14.0, -1.8, -16.0),
-		lerpf(52.0, 48.0, k)
+		bird.global_position + Vector3(13.5, -1.5, -15.5),
+		lerpf(44.0, 52.0, k)
 	)
 	if t >= 1.0:
 		_finish_current_cutscene()
@@ -727,9 +736,10 @@ func _process_act_three_finale(delta: float) -> void:
 
 func _process_lunar_retro_descent() -> void:
 	var t := clampf(_elapsed / _duration, 0.0, 1.0)
-	var k := _ease_in_out_cubic(t)
+	var k := _ease_in_out_quint(t)
 	bird.global_position = Vector3(lerpf(-7.5, 0.0, k), lerpf(5.4, 1.0, pow(k, 0.85)), 0.0)
 	bird.rotation.z = lerpf(0.34, 0.0, pow(k, 1.4))
+	bird.set_head_look(0.0, lerpf(-0.18, 0.0, k))
 
 	for i in range(4):
 		var pulse_t := 0.14 + float(i) * 0.20
@@ -740,9 +750,9 @@ func _process_lunar_retro_descent() -> void:
 			AudioDirector.play_rcs_puff()
 			_shake_intensity = maxf(_shake_intensity, 0.06)
 
-	var hero_cam := bird.global_position + Vector3(-5.2, -1.0, 7.8)
+	var hero_cam := bird.global_position + Vector3(-5.2, -1.0, 7.8) + _aero_sway(_elapsed, 0.05)
 	var end_cam := Vector3(bird.global_position.x + GAMEPLAY_CAM_OFFSET.x, GAMEPLAY_CAM_OFFSET.y, GAMEPLAY_CAM_OFFSET.z)
-	var blend := _ease_in_out_cubic(clampf((t - 0.52) / 0.48, 0.0, 1.0))
+	var blend := _ease_in_out_quint(clampf((t - 0.52) / 0.48, 0.0, 1.0))
 	var look_target := (bird.global_position + Vector3(3.2, 1.4, -6.0)).lerp(
 		Vector3(bird.global_position.x + GAMEPLAY_LOOK_OFFSET.x, GAMEPLAY_LOOK_OFFSET.y, 0.0), blend
 	)
@@ -754,7 +764,7 @@ func _process_lunar_retro_descent() -> void:
 
 func _process_reentry() -> void:
 	var t := clampf(_elapsed / _duration, 0.0, 1.0)
-	var k := _ease_in_out_cubic(t)
+	var k := _ease_in_out_quint(t)
 	var plunge_x := lerpf(-14.0, 0.0, k)
 	var plunge_y := lerpf(6.6, 1.0, pow(k, 0.82))
 	bird.global_position = Vector3(plunge_x, plunge_y, 0.0)
@@ -762,16 +772,18 @@ func _process_reentry() -> void:
 
 	var plasma_curve := sin(clampf(t / 0.86, 0.0, 1.0) * PI) * _reentry_peak
 	bird.set_reentry_burn(plasma_curve)
+	bird.set_squash_stretch(Vector3(1.0 + plasma_curve * 0.14, 1.0 - plasma_curve * 0.08, 1.0 - plasma_curve * 0.08))
 	AudioDirector.set_reentry_intensity(clampf(plasma_curve * 0.82, 0.0, 1.0))
 	_shake_intensity = clampf(plasma_curve * 0.16, 0.0, 0.24)
 
-	var hero_cam := bird.global_position + Vector3(5.4, -1.2, 6.4)
+	var hero_cam := bird.global_position + Vector3(5.4, -1.2, 6.4) + _aero_sway(_elapsed, 0.09)
 	var end_cam := Vector3(bird.global_position.x + GAMEPLAY_CAM_OFFSET.x, GAMEPLAY_CAM_OFFSET.y, GAMEPLAY_CAM_OFFSET.z)
-	var blend := _ease_in_out_cubic(clampf((t - 0.55) / 0.45, 0.0, 1.0))
+	var blend := _ease_in_out_quint(clampf((t - 0.55) / 0.45, 0.0, 1.0))
 	var look_target := bird.global_position.lerp(
 		Vector3(bird.global_position.x + GAMEPLAY_LOOK_OFFSET.x, GAMEPLAY_LOOK_OFFSET.y, 0.0), blend
 	)
-	_apply_camera_pose(hero_cam.lerp(end_cam, blend), look_target, lerpf(58.0, GAMEPLAY_FOV, blend))
+	var peak_fov := lerpf(52.0, 64.0, clampf(plasma_curve, 0.0, 1.0))
+	_apply_camera_pose(hero_cam.lerp(end_cam, blend), look_target, lerpf(peak_fov, GAMEPLAY_FOV, blend))
 
 	if t >= 1.0:
 		bird.set_reentry_burn(0.0)
@@ -860,9 +872,10 @@ func _process_iasa_window_slam(delta: float) -> void:
 			bird.rotation = Vector3(sin(t * 14.0) * 0.26, 0.0, lerpf(-0.20, -0.34, gk))
 
 		# Rear 3D chase camera behind Sloppy Bird showing the illuminated IASA tower ahead
-		var cam_behind := bird.global_position + Vector3(-5.2, 1.4, 4.8)
+		bird.set_head_look(0.0, -0.10)
+		var cam_behind := bird.global_position + Vector3(-5.2, 1.4, 4.8) + _aero_sway(t, 0.08)
 		var cam_target := bird.global_position.lerp(_facility_pos + Vector3(1.2, 0.6, -0.5), 0.35 + 0.45 * k)
-		_apply_camera_pose(cam_behind, cam_target, lerpf(GAMEPLAY_FOV, 52.0, k))
+		_apply_camera_pose(cam_behind, cam_target, lerpf(GAMEPLAY_FOV, 56.0, k))
 		_animate_scientists_worried(t, delta)
 
 	# --- BEAT 2 (3.5 - 7.5s): The Glass Impact & Slide ---
@@ -883,11 +896,13 @@ func _process_iasa_window_slam(delta: float) -> void:
 			bird.global_position = glass_pos
 			bird.rotation = Vector3.ZERO
 			bird.set_cutscene_pose(1.0, 0.0, 1.35)
+			bird.set_squash_stretch(Vector3(0.58, 1.28, 1.30))
 		elif t < 6.4:
-			var sk := _ease_in_out_cubic((t - 4.3) / 2.1)
+			var sk := _ease_in_out_quint((t - 4.3) / 2.1)
 			bird.global_position = glass_pos.lerp(ledge_pos, sk)
 			bird.rotation = Vector3.ZERO
 			bird.set_cutscene_pose(lerpf(1.0, 0.15, sk), 0.0, lerpf(1.35, 0.45, sk))
+			bird.set_squash_stretch(Vector3.ONE)
 			# Tiny cartoon smudge feathers drift gently down
 			for fi in range(_smudge_feathers.size()):
 				var sf := _smudge_feathers[fi]
@@ -908,11 +923,11 @@ func _process_iasa_window_slam(delta: float) -> void:
 		# Angled side close-up of the tinted glass wall & warm lab inside
 		var cam_side := _facility_pos + Vector3(-3.4, 0.45, 5.1)
 		var cam_ledge := _facility_pos + Vector3(-3.0, -0.55, 4.3)
-		var ck := _ease_in_out_cubic((t - 3.5) / 4.0)
+		var ck := _ease_in_out_quint((t - 3.5) / 4.0)
 		_apply_camera_pose(
 			cam_side.lerp(cam_ledge, ck),
 			glass_pos.lerp(_facility_pos + Vector3(1.4, -0.3, -0.6), ck * 0.55),
-			lerpf(46.0, 42.0, ck)
+			lerpf(46.0, 38.0, ck)
 		)
 
 	# --- BEAT 3 (7.5 - 12.5s): The Hologram Solve ---
@@ -1003,13 +1018,14 @@ func _process_iasa_window_slam(delta: float) -> void:
 				if is_instance_valid(a):
 					a.rotation.z = lerpf(a.rotation.z, 1.15 + sin(t * 4.0) * 0.12, clampf(delta * 8.0, 0.0, 1.0))
 
-		var orb_k := _ease_in_out_cubic((t - 12.5) / 4.5)
+		var orb_k := _ease_in_out_quint((t - 12.5) / 4.5)
 		var ang := lerpf(1.15, 0.25, orb_k)
 		var dist := lerpf(2.8, 2.15, orb_k)
+		bird.set_head_look(0.22 * sin(orb_k * PI), 0.08)
 		_apply_camera_pose(
 			perch_pos + Vector3(cos(ang) * dist, 0.42, sin(ang) * dist),
 			perch_pos + Vector3(0.05, 0.16, 0.0),
-			42.0
+			lerpf(42.0, 36.0, orb_k)
 		)
 
 	# --- BEAT 5 (17.0 - 20.5s): Visor Boot-Up & HUD Reveal ---
@@ -1047,11 +1063,13 @@ func _finish_current_cutscene() -> void:
 	if bird:
 		bird.clear_cutscene_pose()
 		bird.set_growth_stage(1.0)
+		bird.set_head_look(0.0, 0.0)
+		bird.set_squash_stretch(Vector3.ONE)
 		bird.set_reentry_burn(0.0)
 		bird.set_orbital_boost(false)
 		bird.set_vacuum_trail_mode(false)
 		bird.apply_suit_state(GameState.get_suit_state_for_planet(str(bird.planet.get("id", "earth"))))
-		if finished_kind == "freeplay_intro":
+		if finished_kind in ["story_prologue", "freeplay_intro"]:
 			bird.global_position = Vector3(0.0, 1.0, 0.0)
 			bird.rotation = Vector3.ZERO
 			bird.velocity = Vector2(float(bird.planet.get("cruise_speed", 7.8)), 0.0)
@@ -1574,13 +1592,21 @@ func _make_flat_vector_scientist(
 	return root
 
 
+func play_story_prologue() -> void:
+	_play_intro_sequence("story_prologue")
+
+
 func play_freeplay_intro() -> void:
+	_play_intro_sequence("freeplay_intro")
+
+
+func _play_intro_sequence(kind_name: String) -> void:
 	_ensure_freeplay_intro_set()
 	if _transition_tween and _transition_tween.is_valid():
 		_transition_tween.kill()
 	_transition_blend = 1.0
 	mode = Mode.FREEPLAY_INTRO
-	_kind_name = "freeplay_intro"
+	_kind_name = kind_name
 	_elapsed = 0.0
 	_duration = 19.6
 	_skippable = true
@@ -1668,7 +1694,7 @@ func _process_freeplay_intro(delta: float) -> void:
 		bird.effective_scroll_speed = 0.0
 
 		if t < 0.85:
-			# Stylized geometric egg wobbling gently before cracking
+			# Stylized geometric egg wobbling gently before cracking (intimate close-up FOV)
 			var wob := sin(t * 24.0) * 0.14 * clampf(t / 0.55, 0.2, 1.0)
 			if _fp_egg_top:
 				_fp_egg_top.position = Vector3(0.0, 0.42, 0.0)
@@ -1676,24 +1702,26 @@ func _process_freeplay_intro(delta: float) -> void:
 			if _fp_egg_bot:
 				_fp_egg_bot.rotation = Vector3(0.0, 0.0, wob * 0.7)
 			bird.set_growth_stage(0.0)
+			bird.set_head_look(0.0, 0.0)
+			bird.set_squash_stretch(Vector3(1.0 + absf(wob) * 0.4, 1.0 - absf(wob) * 0.3, 1.0))
 			bird.global_position = nest_origin + Vector3(0.0, -0.05, 0.0)
 			bird.rotation = Vector3.ZERO
 			if t >= 0.52 and not _cues_fired.has("fp_crack1"):
 				_cues_fired["fp_crack1"] = true
 				AudioDirector.play_egg_crack()
-			var k0 := _smoothstep(t / 0.85)
+			var k0 := _ease_in_out_quint(t / 0.85)
 			_apply_camera_pose(
-				nest_origin + Vector3(lerpf(2.8, 2.0, k0), lerpf(1.45, 1.05, k0), lerpf(3.4, 2.6, k0)),
-				nest_origin + Vector3(0.0, 0.36, 0.0),
-				lerpf(48.0, 42.0, k0)
+				nest_origin + Vector3(lerpf(2.8, 1.95, k0), lerpf(1.45, 0.98, k0), lerpf(3.4, 2.5, k0)) + _aero_sway(t, 0.03),
+				nest_origin + Vector3(-0.18, 0.36, 0.0),
+				lerpf(44.0, 37.0, k0)
 			)
 			freeplay_intro_env_updated.emit(
 				Color(0.20, 0.46, 0.78), Color(0.58, 0.78, 0.90), Color(1.0, 0.78, 0.48),
 				Color(0.10, 0.48, 0.70), Vector3(-0.62, 0.34, -0.71).normalized(), 1.85, false
 			)
 		elif t < 1.55:
-			# Egg cracks open & baby Sloppy Bird hatches with joyful chirps
-			var hk := _ease_in_out_cubic((t - 0.85) / 0.70)
+			# Egg cracks open & baby Sloppy Bird hatches with elastic squash-and-stretch pop
+			var hk := _ease_in_out_quint((t - 0.85) / 0.70)
 			if not _cues_fired.has("fp_hatch"):
 				_cues_fired["fp_hatch"] = true
 				AudioDirector.play_egg_crack()
@@ -1708,13 +1736,16 @@ func _process_freeplay_intro(delta: float) -> void:
 			if _fp_egg_bot:
 				_fp_egg_bot.rotation = Vector3(0.0, 0.0, lerpf(0.0, -0.18, hk))
 			bird.set_growth_stage(0.0)
-			var pop_y := sin(hk * PI) * 0.56 + hk * 0.30
+			var pop_env := sin(hk * PI)
+			bird.set_squash_stretch(Vector3(1.0 - pop_env * 0.16, 1.0 + pop_env * 0.26, 1.0 - pop_env * 0.14))
+			bird.set_head_look(sin(hk * TAU) * 0.28, pop_env * 0.16)
+			var pop_y := pop_env * 0.56 + hk * 0.30
 			bird.global_position = nest_origin + Vector3(lerpf(0.0, 0.14, hk), pop_y, 0.0)
 			bird.rotation = Vector3(0.0, sin(hk * TAU) * 0.25, 0.0)
 			_apply_camera_pose(
-				nest_origin + Vector3(lerpf(2.0, 1.75, hk), lerpf(1.05, 0.95, hk), lerpf(2.6, 2.35, hk)),
-				nest_origin + Vector3(0.12, 0.42, 0.0),
-				42.0
+				nest_origin + Vector3(lerpf(1.95, 1.72, hk), lerpf(0.98, 0.92, hk), lerpf(2.5, 2.30, hk)) + _aero_sway(t, 0.03),
+				nest_origin + Vector3(0.05, 0.42, 0.0),
+				lerpf(37.0, 40.0, hk)
 			)
 			freeplay_intro_env_updated.emit(
 				Color(0.18, 0.48, 0.82), Color(0.54, 0.80, 0.92), Color(1.0, 0.80, 0.50),
@@ -1750,31 +1781,41 @@ func _process_freeplay_intro(delta: float) -> void:
 				_fp_nest_shadow.position = Vector3(-sun_x * 0.65, 0.09, 0.24 + sin(cycle) * 0.20)
 				_fp_nest_shadow.scale = Vector3(1.0 + absf(sun_x) * 0.65, 1.0, 0.88)
 
-			# Chick hops & walks around the nest then strides confidently to the cliff ledge
+			# Chick hops & walks around the nest then anticipates with a crouch before cliff leap
 			var walk_x := lerpf(0.15, 2.85, _ease_in_out_cubic(gk))
 			var walk_z := sin(gk * TAU * 1.5) * 0.52 * (1.0 - gk * 0.85)
 			var hop_freq := lerpf(13.0, 6.5, gk)
 			var hop_y := absf(sin((t - 1.55) * hop_freq)) * lerpf(0.26, 0.08, gk)
 			var crouch := 0.0
+			var leap_sq := Vector3.ONE
 			if t >= 4.75:
 				var lk := clampf((t - 4.75) / 0.45, 0.0, 1.0)
-				walk_x = lerpf(2.85, 5.2, _ease_in_out_cubic(lk))
+				walk_x = lerpf(2.85, 5.2, _ease_in_out_quint(lk))
 				hop_y = -0.14 * sin(minf(lk * 2.2, 1.0) * PI) + maxf(lk - 0.35, 0.0) * 1.45
 				crouch = lk
+				if lk < 0.38:
+					var ant := sin((lk / 0.38) * PI)
+					leap_sq = Vector3(1.0 + ant * 0.16, 1.0 - ant * 0.24, 1.0 + ant * 0.12)
+				else:
+					var spr := sin(((lk - 0.38) / 0.62) * PI)
+					leap_sq = Vector3(1.0 + spr * 0.18, 1.0 + spr * 0.12, 1.0 - spr * 0.10)
+			bird.set_squash_stretch(leap_sq)
+			bird.set_head_look(sin(gk * TAU * 1.2) * 0.22 * (1.0 - crouch), lerpf(0.05, 0.16, crouch))
 			bird.global_position = nest_origin + Vector3(walk_x, 0.28 + hop_y, walk_z)
 			var yaw := atan2(-cos(gk * TAU * 1.5) * 0.38 * (1.0 - gk), 1.0)
 			bird.rotation = Vector3(0.0, yaw, lerpf(0.0, 0.22, crouch))
 
-			var orbit_ang := lerpf(0.55, -0.42, _ease_in_out_cubic(clampf((t - 1.55) / 3.65, 0.0, 1.0)))
+			var orbit_ang := lerpf(0.55, -0.42, _ease_in_out_quint(clampf((t - 1.55) / 3.65, 0.0, 1.0)))
 			var cam_r := lerpf(2.9, 4.4, gk)
-			var cam_pos := bird.global_position + Vector3(sin(orbit_ang) * cam_r, lerpf(0.95, 1.35, gk), cos(orbit_ang) * cam_r)
-			_apply_camera_pose(cam_pos, bird.global_position + Vector3(0.45, 0.22, 0.0), lerpf(42.0, 50.0, gk))
+			var cam_pos := bird.global_position + Vector3(sin(orbit_ang) * cam_r, lerpf(0.95, 1.35, gk), cos(orbit_ang) * cam_r) + _aero_sway(t, 0.04)
+			_apply_camera_pose(cam_pos, bird.global_position + Vector3(0.65, 0.18, 0.0), lerpf(40.0, 52.0, gk))
 			freeplay_intro_env_updated.emit(tl_top, tl_mid, tl_hor, Color(0.10, 0.50, 0.72), sun_dir, lerpf(1.55, 2.15, warm_day), false)
 
 	# --- BEAT 2 (5.2 - 10.4s): First Flight & Complex 3D City Canyon ---
 	elif t < 10.4:
 		var k2 := clampf((t - 5.2) / 5.2, 0.0, 1.0)
 		bird.set_growth_stage(1.0)
+		bird.set_squash_stretch(Vector3.ONE)
 		bird.set_trail_enabled(true)
 		bird.effective_scroll_speed = 11.8
 
@@ -1797,12 +1838,13 @@ func _process_freeplay_intro(delta: float) -> void:
 			clampf(-dz_dt * 0.032, -0.35, 0.35),
 			clampf(dy_dt * 0.055, -0.32, 0.36)
 		)
+		bird.set_head_look(clampf(-dz_dt * 0.055, -0.34, 0.34), clampf(dy_dt * 0.04, -0.18, 0.18))
 
 		# Sweeping 3D tracking camera showcasing canyon height & glass bridges
 		var cam_side := sin(k2 * PI * 1.35) * 2.2
-		var cam_pos := bird.global_position + Vector3(-5.8 + sin(k2 * PI) * 1.1, 1.15 - cos(k2 * PI * 1.4) * 0.75, 2.8 + cam_side)
+		var cam_pos := bird.global_position + Vector3(-5.8 + sin(k2 * PI) * 1.1, 1.15 - cos(k2 * PI * 1.4) * 0.75, 2.8 + cam_side) + _aero_sway(t, 0.09)
 		var cam_look := bird.global_position + Vector3(7.5, -0.15, -bz * 0.35)
-		_apply_camera_pose(cam_pos, cam_look, lerpf(50.0, 58.0, sin(k2 * PI)))
+		_apply_camera_pose(cam_pos, cam_look, lerpf(52.0, 62.0, sin(k2 * PI)))
 		freeplay_intro_env_updated.emit(
 			Color(0.12, 0.28, 0.58), Color(0.42, 0.60, 0.84), Color(1.0, 0.68, 0.44),
 			Color(0.12, 0.18, 0.28), Vector3(0.55, 0.32, -0.77).normalized(), 2.05, false
@@ -1812,6 +1854,7 @@ func _process_freeplay_intro(delta: float) -> void:
 	elif t < 16.0:
 		var k3 := clampf((t - 10.4) / 5.6, 0.0, 1.0)
 		bird.set_growth_stage(1.0)
+		bird.set_squash_stretch(Vector3.ONE)
 		bird.set_trail_enabled(true)
 		bird.effective_scroll_speed = 16.0
 
@@ -1828,6 +1871,7 @@ func _process_freeplay_intro(delta: float) -> void:
 			clampf(-cos(k3 * TAU * 1.8) * 0.16, -0.25, 0.25),
 			clampf(cos(k3 * TAU * 2.2) * 0.20, -0.28, 0.28)
 		)
+		bird.set_head_look(clampf(-cos(k3 * TAU * 1.8) * 0.22, -0.28, 0.28), 0.04)
 
 		# Keep active seasonal particles anchored around the bird's flight corridor
 		var season_pos := bird.global_position + Vector3(5.5, 1.8, 0.0)
@@ -1851,7 +1895,6 @@ func _process_freeplay_intro(delta: float) -> void:
 		var s_sun: Vector3
 		var s_en: float = 1.95
 		if k3 < 0.25:
-			# Spring: pastel blush & sky blue
 			var sk := _smoothstep(k3 / 0.25)
 			s_top = Color(0.24, 0.52, 0.84).lerp(Color(0.28, 0.60, 0.90), sk)
 			s_mid = Color(0.76, 0.80, 0.92).lerp(Color(0.95, 0.82, 0.88), sk)
@@ -1859,7 +1902,6 @@ func _process_freeplay_intro(delta: float) -> void:
 			s_gnd = Color(0.24, 0.56, 0.34)
 			s_sun = Vector3(0.42, 0.46, -0.78).normalized()
 		elif k3 < 0.50:
-			# Summer: vivid cerulean & golden sunbeams
 			var sk := _smoothstep((k3 - 0.25) / 0.25)
 			s_top = Color(0.28, 0.60, 0.90).lerp(Color(0.10, 0.48, 0.88), sk)
 			s_mid = Color(0.95, 0.82, 0.88).lerp(Color(0.42, 0.82, 0.96), sk)
@@ -1868,7 +1910,6 @@ func _process_freeplay_intro(delta: float) -> void:
 			s_sun = Vector3(0.28, 0.64, -0.72).normalized()
 			s_en = 2.25
 		elif k3 < 0.75:
-			# Autumn: rich amber/crimson foliage & warm golden sunset
 			var sk := _smoothstep((k3 - 0.50) / 0.25)
 			s_top = Color(0.10, 0.48, 0.88).lerp(Color(0.24, 0.24, 0.52), sk)
 			s_mid = Color(0.42, 0.82, 0.96).lerp(Color(0.86, 0.46, 0.34), sk)
@@ -1877,7 +1918,6 @@ func _process_freeplay_intro(delta: float) -> void:
 			s_sun = Vector3(0.62, 0.24, -0.75).normalized()
 			s_en = 1.85
 		else:
-			# Winter: crisp frost-indigo & gentle snowfall
 			var sk := _smoothstep((k3 - 0.75) / 0.25)
 			s_top = Color(0.24, 0.24, 0.52).lerp(Color(0.14, 0.26, 0.50), sk)
 			s_mid = Color(0.86, 0.46, 0.34).lerp(Color(0.56, 0.74, 0.88), sk)
@@ -1894,14 +1934,15 @@ func _process_freeplay_intro(delta: float) -> void:
 			AudioDirector.play_chime(5, 329.63)
 
 		var sweep_z := lerpf(4.8, 3.6, k3) + sin(k3 * PI * 2.0) * 1.6
-		var cam_pos := bird.global_position + Vector3(-5.2, 1.45 + cos(k3 * PI * 2.0) * 0.45, sweep_z)
-		_apply_camera_pose(cam_pos, bird.global_position + Vector3(8.5, -0.1, 0.0), lerpf(56.0, 52.0, k3))
+		var cam_pos := bird.global_position + Vector3(-5.2, 1.45 + cos(k3 * PI * 2.0) * 0.45, sweep_z) + _aero_sway(t, 0.08)
+		_apply_camera_pose(cam_pos, bird.global_position + Vector3(8.5, -0.1, 0.0), lerpf(58.0, 52.0, _ease_in_out_quint(k3)))
 		freeplay_intro_env_updated.emit(s_top, s_mid, s_hor, s_gnd, s_sun, s_en, k3 >= 0.86)
 
 	# --- BEAT 4 (16.0 - 19.6s): Emerging from Winter Clouds -> Flappy Bird Billboard -> Seamless 3D-to-2D Arc ---
 	else:
 		var k4 := clampf((t - 16.0) / 3.6, 0.0, 1.0)
 		bird.set_growth_stage(1.0)
+		bird.set_squash_stretch(Vector3.ONE)
 		bird.set_trail_enabled(true)
 		bird.effective_scroll_speed = lerpf(12.0, float(bird.planet.get("cruise_speed", 7.8)), k4)
 		if _fp_spring_particles:
@@ -1921,12 +1962,14 @@ func _process_freeplay_intro(delta: float) -> void:
 			AudioDirector.play_chime(4, 440.0)
 
 		# Smoothly converge bird onto Z = 0 lane at (0.0, 1.0, 0.0)
-		var pos_k := _ease_in_out_cubic(k4)
+		var pos_k := _ease_in_out_quint(k4)
 		var bx := lerpf(-8.0, 0.0, pos_k)
 		var by := lerpf(2.2, 1.0, pos_k) + sin(k4 * PI) * 0.35
 		var bz := lerpf(0.45, 0.0, _smoothstep(clampf(k4 * 2.0, 0.0, 1.0)))
 		bird.global_position = Vector3(bx, by, bz)
 		bird.rotation = Vector3(0.0, 0.0, lerpf(-0.08, 0.0, pos_k))
+		# Overlapping head-look glancing toward the roadside "CLASSIC FLIGHT '13" billboard
+		bird.set_head_look(lerpf(-0.32, 0.0, _smoothstep(clampf((k4 - 0.35) / 0.55, 0.0, 1.0))), lerpf(-0.06, 0.0, pos_k))
 
 		# Transition sky cleanly from winter clouds into Earth Freeplay opening warm sky
 		var sky_k := _smoothstep(clampf(k4 / 0.55, 0.0, 1.0))
@@ -1940,9 +1983,8 @@ func _process_freeplay_intro(delta: float) -> void:
 			true
 		)
 
-		# First 32% holds behind-the-bird reveal of the "CLASSIC FLIGHT '13" billboard & obstacles,
-		# then smoothly arcs (Tween.EASE_IN_OUT cubic) straight into exact Z = 0 gameplay framing!
-		var behind_pos := bird.global_position + Vector3(-5.0, 1.35, 3.2)
+		# Rule-of-thirds composition framing Sloppy Bird lower-left and Billboard + Obstacles right two-thirds
+		var behind_pos := bird.global_position + Vector3(-5.0, 1.35, 3.2) + _aero_sway(t, 0.05) * (1.0 - k4)
 		var behind_look := Vector3(14.5, -0.35, -1.2)
 		var gameplay_pos := Vector3(
 			bird.global_position.x + GAMEPLAY_CAM_OFFSET.x,
@@ -1956,11 +1998,11 @@ func _process_freeplay_intro(delta: float) -> void:
 		)
 
 		if k4 < 0.32:
-			var rk := _smoothstep(k4 / 0.32)
-			var enter_pos := bird.global_position + Vector3(-5.2, 1.55, 3.6)
-			_apply_camera_pose(enter_pos.lerp(behind_pos, rk), (bird.global_position + Vector3(8.5, -0.1, 0.0)).lerp(behind_look, rk), lerpf(52.0, 50.0, rk))
+			var rk := _ease_in_out_quint(k4 / 0.32)
+			var enter_pos := bird.global_position + Vector3(-5.2, 1.55, 3.6) + _aero_sway(t, 0.05)
+			_apply_camera_pose(enter_pos.lerp(behind_pos, rk), (bird.global_position + Vector3(8.5, -0.1, 0.0)).lerp(behind_look, rk), lerpf(52.0, 49.0, rk))
 		else:
-			var arc_k := _ease_in_out_cubic((k4 - 0.32) / 0.68)
+			var arc_k := _ease_in_out_quint((k4 - 0.32) / 0.68)
 			# Sweeping orbital arc around the side of the bird into exact Z=0 side-scroller lock
 			var cam_pos := behind_pos.lerp(gameplay_pos, arc_k)
 			cam_pos.z += sin(arc_k * PI) * 2.2
@@ -2585,3 +2627,12 @@ static func _smoothstep(x: float) -> float:
 static func _ease_in_out_cubic(x: float) -> float:
 	var c := clampf(x, 0.0, 1.0)
 	return 4.0 * c * c * c if c < 0.5 else 1.0 - pow(-2.0 * c + 2.0, 3.0) * 0.5
+
+
+static func _ease_in_out_quint(x: float) -> float:
+	var c := clampf(x, 0.0, 1.0)
+	return 16.0 * c * c * c * c * c if c < 0.5 else 1.0 - pow(-2.0 * c + 2.0, 5.0) * 0.5
+
+
+func _aero_sway(t: float, amp: float = 0.08) -> Vector3:
+	return Vector3(sin(t * 1.3) * amp * 0.6, cos(t * 1.7) * amp, sin(t * 0.9) * amp * 0.5)

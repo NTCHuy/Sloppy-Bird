@@ -73,11 +73,12 @@ func _on_freeplay_requested() -> void:
 		hud.hide_act_two_unlocked()
 		hud.hide_act_two_complete()
 		hud.hide_act_three_complete()
+		hud.hide_cinema_overlay()
 		hud.set_hud_mode(false, true)
 		hud.set_high_score(GameState.get_high_score("freeplay_earth"))
-		hud.set_gameplay_pausable(false)
-		hud.set_hud_visible(false)
 		stage.launch_earth_freeplay()
+		hud.set_gameplay_pausable(true)
+		hud.set_hud_visible(true)
 	)
 
 
@@ -120,7 +121,7 @@ func _on_cutscene_finished(kind: String) -> void:
 		hud.hide_cinema_overlay()
 	if kind in ["inter_act_transit", "act_three_finale"]:
 		hud.hide_act_title_card()
-	if kind in ["prologue", "stage_intro", "freeplay_intro", "lunar_retro_descent", "reentry_burn", "boss_intro"]:
+	if kind in ["prologue", "story_prologue", "stage_intro", "freeplay_intro", "lunar_retro_descent", "reentry_burn", "boss_intro"]:
 		hud.set_gameplay_pausable(true)
 		hud.set_hud_visible(true)
 		hud.show_moon_hints_if_needed(bool(stage.current_planet.get("airless", false)))
@@ -226,9 +227,16 @@ func _on_stage_cleared(planet_id: String, _score: int, has_next: bool) -> void:
 
 
 func _on_retry(from_boss_checkpoint: bool) -> void:
-	hud.set_gameplay_pausable(false)
-	hud.set_hud_visible(false)
-	stage.retry_current_stage(from_boss_checkpoint)
+	if stage.is_freeplay:
+		hud.hide_freeplay_summary()
+		hud.hide_cinema_overlay()
+		stage.retry_current_stage(false)
+		hud.set_gameplay_pausable(true)
+		hud.set_hud_visible(true)
+	else:
+		hud.set_gameplay_pausable(false)
+		hud.set_hud_visible(false)
+		stage.retry_current_stage(from_boss_checkpoint)
 
 
 func _return_to_title() -> void:

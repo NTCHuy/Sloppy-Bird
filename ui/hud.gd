@@ -65,6 +65,8 @@ class _VisorCanvas extends Control:
 	var callout_color: Color = Color(0.298, 0.910, 1.0)
 	var callout_timer: float = 0.0
 	var callout_duration: float = 1.6
+	var heart_shake_timer: float = 0.0
+	var last_lost_heart_idx: int = -1
 
 	func step_spring(delta: float) -> void:
 		anim_time += delta
@@ -75,6 +77,8 @@ class _VisorCanvas extends Control:
 			callout_timer = maxf(callout_timer - delta, 0.0)
 		if saturation_pulse > 0.0:
 			saturation_pulse = maxf(saturation_pulse - delta * 1.8, 0.0)
+		if heart_shake_timer > 0.0:
+			heart_shake_timer = maxf(heart_shake_timer - delta * 2.4, 0.0)
 		var vp := get_viewport_rect().size
 		if vp.x < 10.0 or vp.y < 10.0:
 			return
@@ -256,6 +260,14 @@ class _VisorCanvas extends Control:
 
 		# Strict equipment gating: in bare mode, hide all IASA instruments & telemetry
 		if is_bare:
+			if is_freeplay:
+				var fp_hdr := "EARTH FREEPLAY  ·  HI %04d" % hi_score
+				_draw_text_shadow(font, Vector2(26.0, 32.0), fp_hdr, 14, Color(0.95, 0.98, 1.0, 0.92))
+				for hi in range(max_hull):
+					var is_lost_anim := (heart_shake_timer > 0.0 and hi == last_lost_heart_idx)
+					var shake_x := sin(heart_shake_timer * 34.0) * 3.5 * heart_shake_timer if is_lost_anim else 0.0
+					var hc := Vector2(36.0 + float(hi) * 26.0 + shake_x, 52.0)
+					_draw_heart_icon(hc, 8.8, hi < hull, heart_shake_timer if is_lost_anim else 0.0)
 			return
 
 		# Top-Left Compact World + HI-SCORE Header (Suited Mode)
@@ -352,6 +364,31 @@ class _VisorCanvas extends Control:
 		draw_line(bl, bl + Vector2(0.0, -arm), col, 1.4, true)
 		draw_line(br, br + Vector2(-arm, 0.0), col, 1.4, true)
 		draw_line(br, br + Vector2(0.0, -arm), col, 1.4, true)
+
+	func _draw_heart_icon(center: Vector2, sz: float, filled: bool, flash: float) -> void:
+		var pts := PackedVector2Array([
+			center + Vector2(0.0, sz * 0.95),
+			center + Vector2(-sz * 1.02, sz * 0.12),
+			center + Vector2(-sz * 1.05, -sz * 0.42),
+			center + Vector2(-sz * 0.55, -sz * 0.85),
+			center + Vector2(0.0, -sz * 0.40),
+			center + Vector2(sz * 0.55, -sz * 0.85),
+			center + Vector2(sz * 1.05, -sz * 0.42),
+			center + Vector2(sz * 1.02, sz * 0.12),
+		])
+		if filled:
+			draw_colored_polygon(pts, Color(0.98, 0.34, 0.38, 0.96))
+			draw_circle(center + Vector2(-sz * 0.42, -sz * 0.40), sz * 0.19, Color(1.0, 0.92, 0.94, 0.82))
+			var outline := pts.duplicate()
+			outline.append(pts[0])
+			draw_polyline(outline, Color(1.0, 0.96, 0.96, 0.85), 1.3, true)
+		else:
+			if flash > 0.01:
+				draw_colored_polygon(pts, Color(1.0, 0.44, 0.44, 0.52 * flash))
+			var outline := pts.duplicate()
+			outline.append(pts[0])
+			draw_polyline(outline, Color(1.0, 0.52, 0.52, 0.85) if flash > 0.01 else Color(1.0, 1.0, 1.0, 0.42), 1.5, true)
+
 
 	func _draw_text_shadow(font: Font, pos: Vector2, txt: String, sz: int, col: Color) -> void:
 		draw_string(font, pos + Vector2(1.0, 1.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, Color(0.02, 0.04, 0.08, col.a * 0.72))
@@ -535,6 +572,9 @@ func update_visor_overlay(data: Dictionary) -> void:
 func update_hull(current: int, max_h: int) -> void:
 	if _visor_canvas == null:
 		return
+	if current < _visor_canvas.hull:
+		_visor_canvas.heart_shake_timer = 1.0
+		_visor_canvas.last_lost_heart_idx = current
 	_visor_canvas.hull = current
 	_visor_canvas.max_hull = max_h
 
@@ -652,16 +692,16 @@ func show_gyro_deflect_flash() -> void:
 
 
 func show_cinema_overlay(caption: String, subtitle: String, skippable: bool) -> void:
-	if _act_one_hidden:
+	var has_text := not (caption.is_empty() and subtitle.is_empty())
+	if _act_one_hidden and not skippable:
 		_cinema_overlay.visible = false
 		return
-	var has_text := not (caption.is_empty() and subtitle.is_empty())
 	if not has_text and not skippable:
 		_cinema_overlay.visible = false
 		return
 	_cinema_overlay.visible = true
 	if _cinema_cap_pill:
-		_cinema_cap_pill.visible = has_text
+		_cinema_cap_pill.visible = has_text and not _act_one_hidden
 	_cinema_subtitle.text = subtitle
 	_cinema_caption.text = caption
 	_skip_box.visible = skippable

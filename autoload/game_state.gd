@@ -180,7 +180,7 @@ func get_bird_weight_kg(gravity_m_s2: float) -> float:
 func start_story_from_beginning() -> void:
 	is_freeplay_mode = false
 	current_planet_id = "earth"
-	launch_mode = LaunchMode.PLAY_CHAPTER
+	launch_mode = LaunchMode.STORY_PROLOGUE
 	set_suit_state(SuitState.BARE)
 	checkpoint_at_boss = false
 	reset_run_stats()
@@ -208,7 +208,7 @@ func continue_story() -> void:
 		idx -= 1
 		target_id = order[idx]
 	current_planet_id = target_id
-	launch_mode = LaunchMode.PLAY_CHAPTER
+	launch_mode = LaunchMode.STORY_PROLOGUE if (target_id == "earth" and not completed_planets.has("earth")) else LaunchMode.PLAY_CHAPTER
 	set_suit_state(get_suit_state_for_planet(current_planet_id))
 	checkpoint_at_boss = false
 	reset_run_stats()
