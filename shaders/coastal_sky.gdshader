@@ -10,6 +10,8 @@ uniform float sun_disc_radius : hint_range(0.01, 0.20) = 0.055;
 uniform float starfield_strength : hint_range(0.0, 1.0) = 0.0;
 uniform vec4 cloud_band_color : source_color = vec4(1.0, 0.90, 0.78, 1.0);
 uniform float cloud_band_strength : hint_range(0.0, 1.0) = 0.24;
+uniform float mist_strength : hint_range(0.0, 1.0) = 0.0;
+uniform vec4 mist_color : source_color = vec4(0.84, 0.90, 0.94, 1.0);
 
 float star_hash(vec3 p) {
 	p = fract(p * 0.3183099 + vec3(0.13, 0.27, 0.41));
@@ -59,6 +61,11 @@ void sky() {
 		if (h > 0.992) {
 			sky_col += vec3(0.95, 0.97, 1.0) * starfield_strength * 0.85;
 		}
+	}
+
+	if (mist_strength > 0.001) {
+		float mist_band = 1.0 - smoothstep(-0.08, 0.28, y);
+		sky_col = mix(sky_col, mist_color.rgb, clamp(mist_band * mist_strength * 0.88, 0.0, 0.92));
 	}
 
 	COLOR = sky_col;

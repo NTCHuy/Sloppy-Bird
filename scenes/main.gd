@@ -31,6 +31,7 @@ func _ready() -> void:
 	stage.stage_progress_changed.connect(hud.update_stage_progress)
 	stage.visor_overlay_updated.connect(hud.update_visor_overlay)
 	stage.freeplay_biome_changed.connect(hud.set_freeplay_biome)
+	stage.freeplay_weather_changed.connect(hud.show_freeplay_weather_notice)
 	stage.critical_crosswind_changed.connect(hud.set_critical_crosswind)
 	stage.stage_failed.connect(_on_stage_failed)
 	stage.freeplay_failed.connect(_on_freeplay_failed)

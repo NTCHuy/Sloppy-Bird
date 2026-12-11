@@ -11,6 +11,7 @@ signal stage_cleared(planet_id: String, score: int, has_next: bool)
 signal stage_failed(planet_id: String, at_boss_checkpoint: bool)
 signal freeplay_failed(final_score: int, hi_score: int, is_new_record: bool, distance_m: int, biomes_visited: int)
 signal freeplay_biome_changed(biome_idx: int, biome_name: String, distance_m: int)
+signal freeplay_weather_changed(weather_label: String)
 signal critical_crosswind_changed(active: bool, strength: float)
 signal score_changed(score: int)
 signal visor_overlay_updated(data: Dictionary)
@@ -207,6 +208,108 @@ var _fp_clouds: Array[Node3D] = []
 var _fp_sky_top: Color = Color(0.18, 0.50, 0.84)
 var _fp_sky_mid: Color = Color(0.50, 0.80, 0.92)
 var _fp_sky_horizon: Color = Color(0.98, 0.84, 0.56)
+
+enum FreeplayWeather {
+	CLEAR_GOLDEN,
+	COASTAL_RAIN,
+	WINTER_SNOW,
+	AUTUMN_BREEZE,
+	MORNING_MIST,
+}
+const FREEPLAY_WEATHERS: Array[Dictionary] = [
+	{
+		"id": FreeplayWeather.CLEAR_GOLDEN,
+		"label": "CLEAR GOLDEN",
+		"sky_top": Color(0.18, 0.50, 0.86),
+		"sky_mid": Color(0.54, 0.82, 0.94),
+		"sky_horizon": Color(1.0, 0.82, 0.52),
+		"tint_weight": 0.20,
+		"mist": 0.0,
+		"mist_color": Color(0.95, 0.92, 0.86),
+		"sun_mult": 1.05,
+		"rain_audio": 0.0,
+		"wind_audio": 0.14,
+		"gust_rate": 0.25,
+		"gust_scale": 0.72,
+	},
+	{
+		"id": FreeplayWeather.COASTAL_RAIN,
+		"label": "RAIN SQUALL",
+		"sky_top": Color(0.08, 0.16, 0.26),
+		"sky_mid": Color(0.16, 0.30, 0.40),
+		"sky_horizon": Color(0.32, 0.46, 0.54),
+		"tint_weight": 0.72,
+		"mist": 0.22,
+		"mist_color": Color(0.46, 0.58, 0.66),
+		"sun_mult": 0.62,
+		"rain_audio": 0.62,
+		"wind_audio": 0.54,
+		"gust_rate": 1.0,
+		"gust_scale": 0.92,
+	},
+	{
+		"id": FreeplayWeather.WINTER_SNOW,
+		"label": "SNOWFALL",
+		"sky_top": Color(0.18, 0.28, 0.48),
+		"sky_mid": Color(0.52, 0.68, 0.86),
+		"sky_horizon": Color(0.84, 0.92, 0.98),
+		"tint_weight": 0.66,
+		"mist": 0.38,
+		"mist_color": Color(0.86, 0.93, 0.98),
+		"sun_mult": 0.82,
+		"rain_audio": 0.0,
+		"wind_audio": 0.12,
+		"gust_rate": 0.0,
+		"gust_scale": 0.55,
+	},
+	{
+		"id": FreeplayWeather.AUTUMN_BREEZE,
+		"label": "AUTUMN BREEZE",
+		"sky_top": Color(0.28, 0.26, 0.46),
+		"sky_mid": Color(0.74, 0.46, 0.30),
+		"sky_horizon": Color(1.0, 0.72, 0.36),
+		"tint_weight": 0.68,
+		"mist": 0.14,
+		"mist_color": Color(0.96, 0.76, 0.52),
+		"sun_mult": 0.96,
+		"rain_audio": 0.0,
+		"wind_audio": 0.32,
+		"gust_rate": 0.55,
+		"gust_scale": 0.72,
+	},
+	{
+		"id": FreeplayWeather.MORNING_MIST,
+		"label": "MORNING MIST",
+		"sky_top": Color(0.46, 0.62, 0.78),
+		"sky_mid": Color(0.74, 0.84, 0.90),
+		"sky_horizon": Color(0.92, 0.94, 0.96),
+		"tint_weight": 0.70,
+		"mist": 0.78,
+		"mist_color": Color(0.88, 0.93, 0.96),
+		"sun_mult": 0.78,
+		"rain_audio": 0.0,
+		"wind_audio": 0.10,
+		"gust_rate": 0.0,
+		"gust_scale": 0.5,
+	},
+]
+var _fp_weather_idx: int = FreeplayWeather.CLEAR_GOLDEN
+var _fp_weather_timer: float = 26.0
+var _fp_weather_obs_count: int = 0
+var _fp_weather_obs_target: int = 12
+var _fp_weather_tween: Tween
+var _fp_w_sky_top: Color = Color(0.18, 0.50, 0.86)
+var _fp_w_sky_mid: Color = Color(0.54, 0.82, 0.94)
+var _fp_w_sky_horizon: Color = Color(1.0, 0.82, 0.52)
+var _fp_w_tint_weight: float = 0.20
+var _fp_w_mist: float = 0.0
+var _fp_w_mist_color: Color = Color(0.92, 0.94, 0.96)
+var _fp_w_sun_mult: float = 1.0
+var _fp_rain_particles: GPUParticles3D
+var _fp_snow_particles: GPUParticles3D
+var _fp_leaf_particles: GPUParticles3D
+var _fp_mist_band: MeshInstance3D
+var _fp_mist_mat: StandardMaterial3D
 var _default_sun_transform: Transform3D
 
 # Gameplay entities & pooled caches
@@ -258,6 +361,7 @@ func start_title_backdrop() -> void:
 	is_freeplay = false
 	is_running_stage = false
 	in_boss_phase = false
+	_reset_freeplay_weather_fx()
 	_clear_dynamic_objects()
 	boss.visible = false
 	cinema.hide_iasa_facility()
@@ -283,6 +387,7 @@ func launch_planet(planet_id: String, mode: GameState.LaunchMode) -> void:
 	is_running_stage = false
 	in_boss_phase = false
 	_finale_spawned = false
+	_reset_freeplay_weather_fx()
 	GameState.checkpoint_at_boss = (mode == GameState.LaunchMode.BOSS_ENCOUNTER)
 	score = _carried_chapter_score if (planet_id == "neptune" and _carried_chapter_score > 0) else 0
 	_carried_chapter_score = 0
@@ -391,6 +496,7 @@ func launch_earth_freeplay(_play_intro: bool = false) -> void:
 	if _freeplay_backdrop:
 		_freeplay_backdrop.visible = true
 	_apply_freeplay_palette_immediate(0)
+	_transition_freeplay_weather(FreeplayWeather.CLEAR_GOLDEN, true, false)
 	bird.configure_for_planet(current_planet, 0)
 	bird.global_position = Vector3(0.0, 1.0, 0.0)
 	_stage_start_x = 0.0
@@ -556,6 +662,7 @@ func apply_planet_environment(planet_id: String) -> void:
 		sm.set_shader_parameter("starfield_strength", s_strength)
 		sm.set_shader_parameter("cloud_band_color", Color(0.24, 0.48, 0.58) if is_gale else Color(1.0, 0.90, 0.78))
 		sm.set_shader_parameter("cloud_band_strength", 0.34 if is_gale else (0.24 if is_coastal else 0.0))
+		sm.set_shader_parameter("mist_strength", 0.0)
 	if env:
 		env.ambient_light_color = current_planet.get("ambient_color", Color(0.62, 0.76, 0.92))
 		env.ambient_light_energy = 0.78 if not bool(current_planet.get("airless", false)) else 0.38
@@ -644,6 +751,12 @@ func _apply_graphics_settings() -> void:
 	var mult := SettingsManager.particle_density
 	if _rain_particles:
 		_rain_particles.amount_ratio = mult
+	if _fp_rain_particles:
+		_fp_rain_particles.amount_ratio = mult
+	if _fp_snow_particles:
+		_fp_snow_particles.amount_ratio = mult
+	if _fp_leaf_particles:
+		_fp_leaf_particles.amount_ratio = mult
 	_apply_ribbon_density(_gust_ribbons, mult)
 	_apply_ribbon_density(_breeze_ribbons, mult)
 	_apply_ribbon_density(_fg_mist_wisps, mult)
@@ -803,6 +916,10 @@ func _process(delta: float) -> void:
 	if is_freeplay:
 		if bird.is_supersonic():
 			cinema.trigger_shake(0.055)
+		_fp_weather_timer -= delta
+		if _fp_weather_timer <= 0.0 or _fp_weather_obs_count >= _fp_weather_obs_target:
+			var next_w := (_fp_weather_idx + _rng.randi_range(1, FREEPLAY_WEATHERS.size() - 1)) % FREEPLAY_WEATHERS.size()
+			_transition_freeplay_weather(next_w, false, true)
 		var dist_m := int(round(dist * 4.5))
 		var new_biome := int(floor(dist / 115.0)) % FREEPLAY_BIOMES.size()
 		if new_biome != _freeplay_biome_idx:
@@ -819,6 +936,7 @@ func _process(delta: float) -> void:
 		while _next_obstacle_x < bird.global_position.x + fp_spawn_ahead:
 			_spawn_freeplay_obstacle(_next_obstacle_x, _freeplay_biome_idx)
 			_fp_obstacles_since_suit += 1
+			_fp_weather_obs_count += 1
 			_next_obstacle_x += 12.0
 		if _next_powerup_x < bird.global_position.x + 26.0:
 			var spawn_suit := false
@@ -837,9 +955,13 @@ func _process(delta: float) -> void:
 				var pick_kind: String = fp_kinds[_rng.randi_range(0, fp_kinds.size() - 1)]
 				_spawn_powerup(_next_powerup_x, pick_kind)
 				_next_powerup_x += _rng.randf_range(30.0, 44.0)
-		if bool(FREEPLAY_BIOMES[_freeplay_biome_idx].get("gusty", false)) and _next_gust_x < bird.global_position.x + 30.0:
-			_spawn_gust_zone(_next_gust_x, _rng.randf_range(0.75, 1.10))
-			_next_gust_x += _rng.randf_range(34.0, 52.0)
+		var cur_w: Dictionary = FREEPLAY_WEATHERS[_fp_weather_idx % FREEPLAY_WEATHERS.size()]
+		var w_gust_rate := float(cur_w.get("gust_rate", 0.0))
+		var w_gust_scale := float(cur_w.get("gust_scale", 0.72))
+		var allow_gust := (w_gust_rate >= 0.9) or (w_gust_rate > 0.1 and bool(FREEPLAY_BIOMES[_freeplay_biome_idx].get("gusty", false)))
+		if allow_gust and _next_gust_x < bird.global_position.x + 30.0:
+			_spawn_gust_zone(_next_gust_x, _rng.randf_range(0.75, 1.05) * w_gust_scale)
+			_next_gust_x += _rng.randf_range(30.0, 48.0)
 		elif _next_gust_x < bird.global_position.x + 12.0:
 			_next_gust_x = bird.global_position.x + 24.0
 		_update_obstacles(delta)
@@ -3907,6 +4029,93 @@ func _build_freeplay_environment() -> void:
 		_freeplay_backdrop.add_child(cnode)
 		_fp_clouds.append(cnode)
 
+	# Soft Horizon Mist Plane (blends distant hills & skyscrapers during Morning Mist / Snowfall)
+	_fp_mist_mat = _make_unshaded_mat(Color(0.88, 0.93, 0.96, 0.0))
+	_fp_mist_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_fp_mist_band = MeshInstance3D.new()
+	var mist_quad := QuadMesh.new()
+	mist_quad.size = Vector2(180.0, 18.0)
+	_fp_mist_band.mesh = mist_quad
+	_fp_mist_band.position = Vector3(0.0, -0.4, -14.5)
+	_fp_mist_band.material_override = _fp_mist_mat
+	_fp_mist_band.visible = false
+	_freeplay_backdrop.add_child(_fp_mist_band)
+
+	# 1. Coastal Rain Particles (slanted crisp flat-vector streaks)
+	_fp_rain_particles = GPUParticles3D.new()
+	_fp_rain_particles.amount = 96
+	_fp_rain_particles.lifetime = 0.85
+	_fp_rain_particles.position = Vector3(4.0, 8.8, 1.2)
+	_fp_rain_particles.emitting = false
+	var fp_rproc := ParticleProcessMaterial.new()
+	fp_rproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	fp_rproc.emission_box_extents = Vector3(20.0, 1.2, 6.5)
+	fp_rproc.direction = Vector3(-0.42, -1.0, 0.0).normalized()
+	fp_rproc.spread = 4.0
+	fp_rproc.initial_velocity_min = 20.0
+	fp_rproc.initial_velocity_max = 26.0
+	fp_rproc.gravity = Vector3(-8.0, -16.0, 0.0)
+	_fp_rain_particles.process_material = fp_rproc
+	var fp_rbox := BoxMesh.new()
+	fp_rbox.size = Vector3(0.036, 0.86, 0.036)
+	fp_rbox.material = _make_unshaded_mat(Color(0.76, 0.92, 1.0, 0.56))
+	_fp_rain_particles.draw_pass_1 = fp_rbox
+	_fp_rain_particles.rotation.z = -0.38
+	_freeplay_backdrop.add_child(_fp_rain_particles)
+
+	# 2. Winter Snowfall Particles (multi-depth flat-vector snowflakes)
+	_fp_snow_particles = GPUParticles3D.new()
+	_fp_snow_particles.amount = 88
+	_fp_snow_particles.lifetime = 3.2
+	_fp_snow_particles.position = Vector3(4.0, 7.6, -1.0)
+	_fp_snow_particles.emitting = false
+	var fp_sproc := ParticleProcessMaterial.new()
+	fp_sproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	fp_sproc.emission_box_extents = Vector3(22.0, 2.0, 8.5)
+	fp_sproc.direction = Vector3(-0.35, -1.0, 0.0).normalized()
+	fp_sproc.spread = 16.0
+	fp_sproc.initial_velocity_min = 2.0
+	fp_sproc.initial_velocity_max = 3.6
+	fp_sproc.gravity = Vector3(-0.8, -1.2, 0.0)
+	fp_sproc.angular_velocity_min = -90.0
+	fp_sproc.angular_velocity_max = 90.0
+	_fp_snow_particles.process_material = fp_sproc
+	var fp_sbox := BoxMesh.new()
+	fp_sbox.size = Vector3(0.14, 0.14, 0.04)
+	fp_sbox.material = _make_unshaded_mat(Color(0.96, 0.99, 1.0, 0.88))
+	_fp_snow_particles.draw_pass_1 = fp_sbox
+	_freeplay_backdrop.add_child(_fp_snow_particles)
+
+	# 3. Autumn Breeze Leaves (swirling amber & crimson flat-vector leaves)
+	_fp_leaf_particles = GPUParticles3D.new()
+	_fp_leaf_particles.amount = 54
+	_fp_leaf_particles.lifetime = 2.6
+	_fp_leaf_particles.position = Vector3(9.0, 4.6, 0.5)
+	_fp_leaf_particles.emitting = false
+	var fp_lproc := ParticleProcessMaterial.new()
+	fp_lproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	fp_lproc.emission_box_extents = Vector3(14.0, 4.2, 6.0)
+	fp_lproc.direction = Vector3(-1.0, -0.25, 0.0).normalized()
+	fp_lproc.spread = 22.0
+	fp_lproc.initial_velocity_min = 5.5
+	fp_lproc.initial_velocity_max = 9.0
+	fp_lproc.gravity = Vector3(-2.5, -1.2, 0.0)
+	fp_lproc.angular_velocity_min = -180.0
+	fp_lproc.angular_velocity_max = 180.0
+	var leaf_grad := Gradient.new()
+	leaf_grad.colors = PackedColorArray([Color(0.96, 0.62, 0.16, 0.94), Color(0.86, 0.24, 0.16, 0.90)])
+	var leaf_ramp := GradientTexture1D.new()
+	leaf_ramp.gradient = leaf_grad
+	fp_lproc.color_ramp = leaf_ramp
+	_fp_leaf_particles.process_material = fp_lproc
+	var fp_lbox := BoxMesh.new()
+	fp_lbox.size = Vector3(0.24, 0.11, 0.04)
+	var fp_lmat := _make_unshaded_mat(Color(1.0, 1.0, 1.0, 0.94))
+	fp_lmat.vertex_color_use_as_albedo = true
+	fp_lbox.material = fp_lmat
+	_fp_leaf_particles.draw_pass_1 = fp_lbox
+	_freeplay_backdrop.add_child(_fp_leaf_particles)
+
 
 func _apply_freeplay_palette_immediate(idx: int) -> void:
 	var b: Dictionary = FREEPLAY_BIOMES[idx % FREEPLAY_BIOMES.size()]
@@ -3930,16 +4139,104 @@ func _apply_freeplay_palette_immediate(idx: int) -> void:
 			mt.position.y = lerpf(-6.2, -13.5, _fp_city_blend)
 
 
+func _reset_freeplay_weather_fx() -> void:
+	if _fp_weather_tween and _fp_weather_tween.is_valid():
+		_fp_weather_tween.kill()
+	if _fp_rain_particles:
+		_fp_rain_particles.emitting = false
+		_fp_rain_particles.restart()
+	if _fp_snow_particles:
+		_fp_snow_particles.emitting = false
+		_fp_snow_particles.restart()
+	if _fp_leaf_particles:
+		_fp_leaf_particles.emitting = false
+		_fp_leaf_particles.restart()
+	if _fp_mist_band:
+		_fp_mist_band.visible = false
+	_fp_w_mist = 0.0
+	_fp_w_sun_mult = 1.0
+	if world_env and world_env.environment and world_env.environment.sky and world_env.environment.sky.sky_material is ShaderMaterial:
+		(world_env.environment.sky.sky_material as ShaderMaterial).set_shader_parameter("mist_strength", 0.0)
+
+
+func _transition_freeplay_weather(next_idx: int, instant: bool = false, emit_notice: bool = true) -> void:
+	_fp_weather_idx = next_idx % FREEPLAY_WEATHERS.size()
+	var w: Dictionary = FREEPLAY_WEATHERS[_fp_weather_idx]
+	_fp_weather_timer = _rng.randf_range(22.0, 32.0)
+	_fp_weather_obs_count = 0
+	_fp_weather_obs_target = _rng.randi_range(10, 14)
+
+	if _fp_weather_tween and _fp_weather_tween.is_valid():
+		_fp_weather_tween.kill()
+
+	var t_top: Color = w["sky_top"]
+	var t_mid: Color = w["sky_mid"]
+	var t_hor: Color = w["sky_horizon"]
+	var t_weight := float(w["tint_weight"])
+	var t_mist := float(w["mist"])
+	var t_mcol: Color = w["mist_color"]
+	var t_sun := float(w["sun_mult"])
+
+	if instant:
+		_fp_w_sky_top = t_top
+		_fp_w_sky_mid = t_mid
+		_fp_w_sky_horizon = t_hor
+		_fp_w_tint_weight = t_weight
+		_fp_w_mist = t_mist
+		_fp_w_mist_color = t_mcol
+		_fp_w_sun_mult = t_sun
+	else:
+		_fp_weather_tween = create_tween().set_parallel(true).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_fp_weather_tween.tween_property(self, "_fp_w_sky_top", t_top, 3.5)
+		_fp_weather_tween.tween_property(self, "_fp_w_sky_mid", t_mid, 3.5)
+		_fp_weather_tween.tween_property(self, "_fp_w_sky_horizon", t_hor, 3.5)
+		_fp_weather_tween.tween_property(self, "_fp_w_tint_weight", t_weight, 3.5)
+		_fp_weather_tween.tween_property(self, "_fp_w_mist", t_mist, 3.5)
+		_fp_weather_tween.tween_property(self, "_fp_w_mist_color", t_mcol, 3.5)
+		_fp_weather_tween.tween_property(self, "_fp_w_sun_mult", t_sun, 3.5)
+
+	if _fp_rain_particles:
+		_fp_rain_particles.emitting = (_fp_weather_idx == FreeplayWeather.COASTAL_RAIN)
+	if _fp_snow_particles:
+		_fp_snow_particles.emitting = (_fp_weather_idx == FreeplayWeather.WINTER_SNOW)
+	if _fp_leaf_particles:
+		_fp_leaf_particles.emitting = (_fp_weather_idx == FreeplayWeather.AUTUMN_BREEZE)
+
+	AudioDirector.set_rain_intensity(float(w["rain_audio"]))
+	AudioDirector.set_wind_override(float(w["wind_audio"]))
+	if emit_notice:
+		freeplay_weather_changed.emit(str(w["label"]))
+
+
+func set_freeplay_weather_immediate(weather_id: int, emit_notice: bool = true) -> void:
+	_transition_freeplay_weather(weather_id, true, emit_notice)
+	_blend_freeplay_sky(1.0)
+
+
+func set_freeplay_biome_immediate(biome_idx: int) -> void:
+	_freeplay_biome_idx = biome_idx % FREEPLAY_BIOMES.size()
+	_freeplay_biomes_visited[_freeplay_biome_idx] = true
+	_apply_freeplay_palette_immediate(_freeplay_biome_idx)
+	_blend_freeplay_sky(1.0)
+	freeplay_biome_changed.emit(_freeplay_biome_idx, str(FREEPLAY_BIOMES[_freeplay_biome_idx]["name"]), 0)
+
+
 func _blend_freeplay_sky(delta: float) -> void:
 	var b: Dictionary = FREEPLAY_BIOMES[_freeplay_biome_idx % FREEPLAY_BIOMES.size()]
 	var k := clampf(delta * 1.4, 0.0, 1.0)
-	_fp_sky_top = _fp_sky_top.lerp(b["sky_top"], k)
-	_fp_sky_mid = _fp_sky_mid.lerp(b["sky_mid"], k)
-	_fp_sky_horizon = _fp_sky_horizon.lerp(b["sky_horizon"], k)
+	var b_top: Color = b["sky_top"]
+	var b_mid: Color = b["sky_mid"]
+	var b_hor: Color = b["sky_horizon"]
+	_fp_sky_top = _fp_sky_top.lerp(b_top.lerp(_fp_w_sky_top, _fp_w_tint_weight), k)
+	_fp_sky_mid = _fp_sky_mid.lerp(b_mid.lerp(_fp_w_sky_mid, _fp_w_tint_weight), k)
+	_fp_sky_horizon = _fp_sky_horizon.lerp(b_hor.lerp(_fp_w_sky_horizon, _fp_w_tint_weight), k)
+	var mist_blend := clampf(_fp_w_mist * 0.45, 0.0, 0.45)
 	if _fp_bg_mat:
-		_fp_bg_mat.albedo_color = _fp_bg_mat.albedo_color.lerp(b["bg_col"], k)
+		var bg_t: Color = b["bg_col"]
+		_fp_bg_mat.albedo_color = _fp_bg_mat.albedo_color.lerp(bg_t.lerp(_fp_w_mist_color, mist_blend), k)
 	if _fp_mid_mat:
-		_fp_mid_mat.albedo_color = _fp_mid_mat.albedo_color.lerp(b["mid_col"], k)
+		var mid_t: Color = b["mid_col"]
+		_fp_mid_mat.albedo_color = _fp_mid_mat.albedo_color.lerp(mid_t.lerp(_fp_w_mist_color, mist_blend * 0.55), k)
 	if _fp_floor_mat:
 		_fp_floor_mat.albedo_color = _fp_floor_mat.albedo_color.lerp(b["floor_col"], k)
 	if _fp_cloud_mat:
@@ -3952,6 +4249,11 @@ func _blend_freeplay_sky(delta: float) -> void:
 	for mt in _fp_mid_ridge_tiles:
 		if is_instance_valid(mt):
 			mt.position.y = lerpf(-6.2, -13.5, _fp_city_blend)
+	if _fp_mist_band and _fp_mist_mat:
+		_fp_mist_band.visible = (_fp_w_mist > 0.02)
+		_fp_mist_mat.albedo_color = Color(_fp_w_mist_color.r, _fp_w_mist_color.g, _fp_w_mist_color.b, clampf(_fp_w_mist * 0.44, 0.0, 0.44))
+	if sun_light:
+		sun_light.light_energy = 1.9 * _fp_w_sun_mult
 	var env := world_env.environment
 	if env and env.sky and env.sky.sky_material is ShaderMaterial:
 		var sm := env.sky.sky_material as ShaderMaterial
@@ -3959,6 +4261,8 @@ func _blend_freeplay_sky(delta: float) -> void:
 		sm.set_shader_parameter("mid_sky_color", _fp_sky_mid)
 		sm.set_shader_parameter("horizon_color", _fp_sky_horizon)
 		sm.set_shader_parameter("ground_color", _fp_floor_mat.albedo_color if _fp_floor_mat else Color(0.2, 0.4, 0.2))
+		sm.set_shader_parameter("mist_strength", _fp_w_mist)
+		sm.set_shader_parameter("mist_color", _fp_w_mist_color)
 
 
 func _update_freeplay_parallax(delta: float) -> void:

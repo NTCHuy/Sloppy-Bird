@@ -11,6 +11,18 @@ An educational Solar System flight adventure built in **Godot 4.3** (GDScript), 
 
 ---
 
+## Screenshots
+
+![3D Winter Approach — Sloppy Bird](docs/screenshots/01_snow_3d_approach.png)
+*3D Story Prologue tracking Sloppy Bird through falling winter snow toward the coastal obstacles and the `'13` roadside billboard.*
+
+| | |
+| :---: | :---: |
+| ![Supersonic Mach 1](docs/screenshots/02_supersonic_mach1.png)<br>*Rare IASA Full Suit breaking Mach 1 with Prandtl-Glauert vapor cone & SpaceX telemetry* | ![Freeplay Rain Skyline](docs/screenshots/03_freeplay_rain_skyline.png)<br>*Earth Freeplay bare flight through a Rain Squall over the Metropolitan skyline* |
+| ![IASA Aerospace Lab](docs/screenshots/04_iasa_aerospace_lab.png)<br>*5-beat IASA Aerospace Tower cutscene with translucent glass & 3D trajectory hologram* | ![Saturn Rings Flight](docs/screenshots/05_saturn_rings_flight.png)<br>*Armored EVA Sloppy Bird gliding beneath Saturn's sunlit rings & Cryo telemetry* |
+
+---
+
 ## Features
 
 - **Unified 2D-Gameplay-in-3D-World Rig:** Crisp side-scrolling flight locked to `Z = 0` that smoothly transitions into 3D orbital escapes, lunar retro-descents, hypersonic atmospheric re-entry burns, and boss sweeps.
@@ -23,7 +35,7 @@ An educational Solar System flight adventure built in **Godot 4.3** (GDScript), 
   - **Act II — Cradle of Gravity:** Moon, Mars, and Venus.
   - **Act III — Lords of the Storm:** Jupiter, Saturn, and The Ice Giants (Uranus & Neptune) culminating at **IASA-Voyager**.
   - **Acts IV–Final (`COMING SOON`):** *The Golden Plaque* (Kuiper Belt), *The Stellar Graveyard*, and *Event Horizon*.
-- **Earth Freeplay Mode (6 Endless Biomes):** Endless procedural flight cycling through **Rural & Farmland**, **Coastal & Archipelago**, **Suburban & Industrial**, **Skyscraper Metropolitan**, **Dense Forests & Mountains**, and **Desert & Canyons** with persistent per-world and Freeplay high scores (`user://save_data.cfg`).
+- **Earth Freeplay Mode (6 Endless Biomes + Dynamic Weather):** Endless procedural flight cycling through **Rural & Farmland**, **Coastal & Archipelago**, **Suburban & Industrial**, **Skyscraper Metropolitan**, **Dense Forests & Mountains**, and **Desert & Canyons** with a 5-state dynamic weather cycle (**Clear Golden**, **Rain Squall**, **Snowfall**, **Autumn Breeze**, **Morning Mist**) and persistent per-world high scores (`user://save_data.cfg`).
 
 ---
 

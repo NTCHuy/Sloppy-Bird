@@ -27,6 +27,7 @@ func _run() -> void:
 	_gs.set_audio_muted(true)
 	_gs.pipelines_prewarmed = true
 
+	DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, true)
 	DisplayServer.window_set_size(Vector2i(1280, 720))
 	root.size = Vector2i(1280, 720)
 	await process_frame
@@ -52,6 +53,8 @@ func _run() -> void:
 			await _cap_act2()
 		"act3":
 			await _cap_act3()
+		"promo":
+			await _cap_promo()
 		_:
 			await _cap_prologue()
 			await _cap_freeplay()
@@ -181,3 +184,109 @@ func _cap_act3() -> void:
 	_stage.cinema.enter_gameplay_lock(true)
 	_stage.is_running_stage = true
 	await _capture_settled("act3_02_saturn.png", 32)
+
+
+func _hide_debug_overlay_for_promo() -> void:
+	for ch in _main.get_children():
+		if ch is CanvasLayer and ch != _hud and ch != _title and ch != _main.settings_modal and ch != _main.loading_screen:
+			ch.visible = false
+
+
+func _cap_promo() -> void:
+	var sm := root.get_node("SettingsManager")
+	sm.apply_preset(2) # High graphics preset (glow, 1.0 render scale, full particles)
+	_hide_debug_overlay_for_promo()
+
+	# 1. Hero Shot: Dramatic 3D three-quarter tracking angle in falling winter snow before 2D handoff
+	_gs.start_story_from_beginning()
+	_prepare_stage_view(true, false, false)
+	_stage.launch_planet("earth", _gs.LaunchMode.STORY_PROLOGUE)
+	_hud.hide_cinema_overlay()
+	_hud.set_gameplay_pausable(false)
+	_stage.cinema._elapsed = 16.40
+	for _i in range(44):
+		_stage.cinema._elapsed = 16.40
+		if _stage.cinema._fp_winter_particles:
+			_stage.cinema._fp_winter_particles.emitting = true
+			_stage.cinema._fp_winter_particles.global_position = _stage.bird.global_position + Vector3(6.0, 4.5, 0.0)
+		await process_frame
+	await _capture_settled("01_snow_3d_approach.png", 4, 16.40)
+
+	# 2. Earth Freeplay: Rare IASA Full Suit breaking Mach 1 (Prandtl-Glauert vapor cone + SpaceX HUD)
+	_gs.start_earth_freeplay()
+	_prepare_stage_view(false, true, true)
+	_hud.set_high_score(248)
+	_stage.launch_earth_freeplay()
+	_hud.set_gameplay_pausable(false)
+	_stage.set_freeplay_biome_immediate(1) # Coastal & Archipelago
+	_stage.set_freeplay_weather_immediate(3, false) # Autumn Breeze warm golden-amber contrast
+	_stage.score = 184
+	_stage.score_changed.emit(184)
+	_stage.bird.apply_powerup("iasa_full_suit")
+	for i in range(38):
+		if i % 10 == 0:
+			_stage.bird.trigger_flap_or_rcs_up()
+		_stage.bird.global_position.y = clampf(_stage.bird.global_position.y, 0.3, 1.8)
+		_stage.bird.invuln_timer = 1.0
+		await process_frame
+	await _capture_settled("02_supersonic_mach1.png", 4)
+
+	# 3. Earth Freeplay: Bare Sloppy Bird banking through Rain Squall over Skyscraper Metropolitan
+	_gs.start_earth_freeplay()
+	_prepare_stage_view(false, true, true)
+	_hud.set_high_score(128)
+	_stage.launch_earth_freeplay()
+	_hud.set_gameplay_pausable(false)
+	_stage._clear_obstacles_only()
+	# Position bird at dist = 345.0 (Biome 3 = Skyscraper Metropolitan) so biome stays locked cleanly
+	_stage.bird.global_position = Vector3(345.0, 1.0, 0.0)
+	_stage.set_freeplay_biome_immediate(3)
+	_stage.set_freeplay_weather_immediate(1, true) # COASTAL_RAIN + WEATHER: RAIN SQUALL notice
+	for ox in [363.0, 375.0, 387.0]:
+		_stage._spawn_freeplay_obstacle(ox, 3)
+	_stage._next_obstacle_x = 399.0
+	_stage._freeplay_last_dist_score = int(floor(345.0 / 8.0))
+	_stage.score = 42
+	_stage.score_changed.emit(42)
+	for i in range(46):
+		if i % 11 == 0 or i == 44:
+			_stage.bird.trigger_flap_or_rcs_up()
+		_stage.bird.global_position.y = clampf(_stage.bird.global_position.y, 0.2, 2.0)
+		_stage.bird.invuln_timer = 1.0
+		await process_frame
+	_stage.bird.invuln_timer = 0.0
+	await _capture_settled("03_freeplay_rain_skyline.png", 4)
+
+	# 4. IASA Aerospace Lab: Translucent glass tower, 3D emerald hologram, engineers & perched bird
+	_gs.select_chapter_launch("earth_gale", _gs.LaunchMode.CINEMA_IASA_SEQUENCE)
+	_prepare_stage_view(true, false, false)
+	_stage.launch_planet("earth_gale", _gs.LaunchMode.CINEMA_IASA_SEQUENCE)
+	_hud.hide_cinema_overlay()
+	_hud.set_gameplay_pausable(false)
+	await _capture_settled("04_iasa_aerospace_lab.png", 34, 11.20)
+
+	# 5. Saturn Rings Flight: Armored EVA Sloppy Bird gliding beneath sweeping sunlit ice rings
+	_gs.debug_unlock_all = true
+	_gs.select_chapter_launch("saturn", _gs.LaunchMode.PLAY_CHAPTER)
+	_prepare_stage_view(false, false, true)
+	_hud.set_high_score(310)
+	_stage.launch_planet("saturn", _gs.LaunchMode.PLAY_CHAPTER)
+	_stage.cinema.enter_gameplay_lock(true)
+	_hud.hide_cinema_overlay()
+	_hud.set_hud_visible(true)
+	_hud.set_gameplay_pausable(false)
+	_stage.is_running_stage = true
+	_stage._clear_obstacles_only()
+	for ox in [15.0, 29.0]:
+		_stage._spawn_obstacle_pair(ox)
+	_stage._next_obstacle_x = 43.0
+	_stage.score = 185
+	_stage.score_changed.emit(185)
+	for i in range(34):
+		if i % 10 == 0:
+			_stage.bird.trigger_flap_or_rcs_up()
+		_stage.bird.global_position.y = clampf(_stage.bird.global_position.y, 0.2, 2.0)
+		_stage.bird.invuln_timer = 1.0
+		await process_frame
+	_stage.bird.invuln_timer = 0.0
+	await _capture_settled("05_saturn_rings_flight.png", 4)

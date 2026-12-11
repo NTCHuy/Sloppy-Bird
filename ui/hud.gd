@@ -67,6 +67,9 @@ class _VisorCanvas extends Control:
 	var callout_duration: float = 1.6
 	var heart_shake_timer: float = 0.0
 	var last_lost_heart_idx: int = -1
+	var weather_notice_text: String = ""
+	var weather_notice_timer: float = 0.0
+	var weather_notice_duration: float = 3.2
 
 	func step_spring(delta: float) -> void:
 		anim_time += delta
@@ -75,6 +78,8 @@ class _VisorCanvas extends Control:
 		speed_max_kmh = lerpf(speed_max_kmh, target_speed_max_kmh, clampf(delta * 5.0, 0.0, 1.0))
 		if callout_timer > 0.0:
 			callout_timer = maxf(callout_timer - delta, 0.0)
+		if weather_notice_timer > 0.0:
+			weather_notice_timer = maxf(weather_notice_timer - delta, 0.0)
 		if saturation_pulse > 0.0:
 			saturation_pulse = maxf(saturation_pulse - delta * 1.8, 0.0)
 		if heart_shake_timer > 0.0:
@@ -268,6 +273,10 @@ class _VisorCanvas extends Control:
 					var shake_x := sin(heart_shake_timer * 34.0) * 3.5 * heart_shake_timer if is_lost_anim else 0.0
 					var hc := Vector2(36.0 + float(hi) * 28.0 + shake_x, 54.0)
 					_draw_heart_icon(hc, 10.0, hi < hull, heart_shake_timer if is_lost_anim else 0.0)
+				if weather_notice_timer > 0.0 and not weather_notice_text.is_empty():
+					var w_age := weather_notice_duration - weather_notice_timer
+					var w_env := clampf(w_age / 0.35, 0.0, 1.0) * clampf(weather_notice_timer / 0.65, 0.0, 1.0)
+					_draw_text_shadow(font, Vector2(26.0, 82.0), "WEATHER: %s" % weather_notice_text, 11, Color(0.84, 0.95, 1.0, 0.90 * w_env))
 			return
 
 		# Top-Left Compact World + HI-SCORE Header (Suited Mode)
@@ -277,6 +286,10 @@ class _VisorCanvas extends Control:
 			_draw_text_shadow(font, Vector2(26.0, 52.0), "%s · P%d" % [boss_name.to_upper(), boss_phase], 11, Color(1.0, 0.76, 0.32, 0.90))
 		elif is_freeplay:
 			_draw_text_shadow(font, Vector2(26.0, 52.0), "%s · %d M" % [freeplay_biome_name.to_upper(), freeplay_distance_m], 11, Color(0.55, 0.92, 1.0, 0.88))
+			if weather_notice_timer > 0.0 and not weather_notice_text.is_empty():
+				var w_age2 := weather_notice_duration - weather_notice_timer
+				var w_env2 := clampf(w_age2 / 0.35, 0.0, 1.0) * clampf(weather_notice_timer / 0.65, 0.0, 1.0)
+				_draw_text_shadow(font, Vector2(26.0, 70.0), "WEATHER: %s" % weather_notice_text, 11, Color(0.84, 0.95, 1.0, 0.90 * w_env2))
 
 		# 3. Left True 180-degree Half-Circle Gauges (Upper semi-circles PI -> TAU)
 		var baseline_y := vp.y - 24.0
@@ -499,6 +512,7 @@ func set_hud_mode(is_act_one: bool, is_freeplay: bool) -> void:
 		_visor_canvas.is_freeplay = is_freeplay
 		_visor_canvas.mission_elapsed = 0.0
 		_visor_canvas.critical_crosswind_active = false
+		_visor_canvas.weather_notice_timer = 0.0
 	if is_act_one or is_freeplay:
 		if _visor_vignette:
 			_visor_vignette.visible = false
@@ -601,6 +615,12 @@ func set_freeplay_biome(biome_idx: int, biome_label: String, distance_m: int) ->
 		_visor_canvas.freeplay_biome_idx = biome_idx
 		_visor_canvas.freeplay_biome_name = biome_label
 		_visor_canvas.freeplay_distance_m = distance_m
+
+
+func show_freeplay_weather_notice(weather_label: String) -> void:
+	if _visor_canvas:
+		_visor_canvas.weather_notice_text = weather_label.to_upper()
+		_visor_canvas.weather_notice_timer = _visor_canvas.weather_notice_duration
 
 
 func set_critical_crosswind(active: bool, strength: float) -> void:
