@@ -140,7 +140,20 @@ func _cap_iasa() -> void:
 	_gs.select_chapter_launch("earth_gale", _gs.LaunchMode.CINEMA_IASA_SEQUENCE)
 	_prepare_stage_view(true, false, false)
 	_stage.launch_planet("earth_gale", _gs.LaunchMode.CINEMA_IASA_SEQUENCE)
-	await _capture_settled("iasa_01_lab.png", 32, 10.60)
+
+	# 1. Storm gust hurling the bare bird toward the illuminated IASA tower
+	await _capture_settled("iasa_1_approach.png", 30, 1.90)
+	# 2. Side close-up of bird squished against the tinted panoramic glass wall
+	await _capture_settled("iasa_2_slam.png", 30, 3.90)
+	# 3. Interior lab view: 2 engineers, 3D trajectory hologram & bird on exterior control pad
+	await _capture_settled("iasa_3_hologram.png", 30, 11.20)
+	# 4. Workbench assembly beat: fitting gold-foil poncho, micro-thruster pack & tinted visor
+	await _capture_settled("iasa_4_suitup.png", 30, 16.10)
+	# 5. Visor boot-up beat: step past t=17.6 so HUD boots & sky shifts to starry night
+	_stage.cinema._elapsed = 17.55
+	for _i in range(6):
+		await process_frame
+	await _capture_settled("iasa_5_visor_boot.png", 55, 19.20)
 
 
 func _cap_act2() -> void:

@@ -1094,7 +1094,7 @@ func _build_procedural_rig() -> void:
 	_rig_root.add_child(_suit_root)
 
 	# Sleek Gold-Foil Poncho
-	var poncho_mat := _make_toon_mat(Color(0.98, 0.78, 0.24), 0.75, 0.28)
+	var poncho_mat := _make_toon_mat(Color(0.96, 0.74, 0.22), 0.55, 0.10)
 	_poncho_mesh = MeshInstance3D.new()
 	var pcyl := CylinderMesh.new()
 	pcyl.top_radius = 0.25

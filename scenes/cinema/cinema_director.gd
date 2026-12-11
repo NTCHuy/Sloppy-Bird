@@ -966,15 +966,15 @@ func _process_iasa_window_slam(delta: float) -> void:
 		else:
 			_animate_scientists_amazed(t, delta)
 
-		# Camera pushes smoothly through the tinted glass into the warm lab hologram view
+		# Camera pushes smoothly through the tinted glass framing bird on exterior pad + lab hologram & engineers
 		var cam_ext := _facility_pos + Vector3(-2.6, -0.35, 3.8)
-		var cam_lab := _facility_pos + Vector3(0.85, -0.15, 3.3)
-		var push_k := _ease_in_out_cubic(clampf((t - 7.5) / 2.2, 0.0, 1.0))
-		var holo_focus := _facility_pos + Vector3(2.8, -0.15, -0.6)
+		var cam_lab := _facility_pos + Vector3(-1.35, 0.10, 4.85)
+		var push_k := _ease_in_out_quint(clampf((t - 7.5) / 2.2, 0.0, 1.0))
+		var holo_focus := _facility_pos + Vector3(1.55, -0.45, -0.8)
 		_apply_camera_pose(
 			cam_ext.lerp(cam_lab, push_k),
-			(console_pos + Vector3(1.2, 0.2, 0.0)).lerp(holo_focus, push_k),
-			lerpf(44.0, 48.0, push_k)
+			(console_pos + Vector3(1.0, 0.1, 0.0)).lerp(holo_focus, push_k),
+			lerpf(44.0, 49.0, push_k)
 		)
 
 	# --- BEAT 4 (12.5 - 17.0s): Suiting Up Montage ---
@@ -1008,41 +1008,44 @@ func _process_iasa_window_slam(delta: float) -> void:
 			AudioDirector.play_suit_equip_click(2)
 			GameState.set_suit_state(GameState.SuitState.IASA_SUITED)
 
-		# Position Lead Scientist beside workbench fitting the harness
+		# Position Lead Scientist beside workbench fitting the harness & keep 2nd scientist clear of foreground
 		if _scientists.size() >= 1 and is_instance_valid(_scientists[0]):
 			var lead := _scientists[0]
-			lead.position = Vector3(3.75, -2.15, -2.95)
-			lead.rotation.y = -2.2
+			lead.position = Vector3(3.55, -2.15, -3.15)
+			lead.rotation.y = -2.05
 			var arms: Array = lead.get_meta("arms", [])
 			for a in arms:
 				if is_instance_valid(a):
 					a.rotation.z = lerpf(a.rotation.z, 1.15 + sin(t * 4.0) * 0.12, clampf(delta * 8.0, 0.0, 1.0))
+		if _scientists.size() >= 2 and is_instance_valid(_scientists[1]):
+			_scientists[1].position = Vector3(2.4, -2.15, -0.75)
+			_scientists[1].rotation.y = -2.4
 
 		var orb_k := _ease_in_out_quint((t - 12.5) / 4.5)
-		var ang := lerpf(1.15, 0.25, orb_k)
-		var dist := lerpf(2.8, 2.15, orb_k)
 		bird.set_head_look(0.22 * sin(orb_k * PI), 0.08)
+		var cam_b4 := perch_pos + Vector3(lerpf(1.45, 0.95, orb_k), lerpf(0.86, 0.72, orb_k), lerpf(2.25, 2.05, orb_k))
 		_apply_camera_pose(
-			perch_pos + Vector3(cos(ang) * dist, 0.42, sin(ang) * dist),
-			perch_pos + Vector3(0.05, 0.16, 0.0),
-			lerpf(42.0, 36.0, orb_k)
+			cam_b4,
+			perch_pos + Vector3(-0.25, 0.16, 0.05),
+			lerpf(45.0, 42.0, orb_k)
 		)
 
-	# --- BEAT 5 (17.0 - 20.5s): Visor Boot-Up & HUD Reveal ---
+	# --- BEAT 5 (17.0 - 20.5s): Visor Boot-Up & HUD Reveal Looking Out Through Panoramic Glass ---
 	else:
 		bird.set_trail_enabled(false)
 		bird.effective_scroll_speed = 0.0
 		bird.global_position = perch_pos
-		bird.rotation = Vector3.ZERO
+		bird.rotation = Vector3(0.0, PI, 0.0)
+		bird.set_head_look(0.0, 0.08)
 		bird.apply_suit_state(GameState.SuitState.IASA_SUITED)
 
-		var pov_k := _ease_in_out_cubic(clampf((t - 17.0) / 1.4, 0.0, 1.0))
-		var start_cam := perch_pos + Vector3(cos(0.25) * 2.15, 0.42, sin(0.25) * 2.15)
-		var behind_bird := perch_pos + Vector3(-1.35, 0.58, 0.45)
+		var pov_k := _ease_in_out_quint(clampf((t - 17.0) / 1.4, 0.0, 1.0))
+		var start_cam := perch_pos + Vector3(0.95, 0.72, 2.05)
+		var behind_bird := perch_pos + Vector3(1.55, 0.62, 0.88)
 		_apply_camera_pose(
 			start_cam.lerp(behind_bird, pov_k),
-			(perch_pos + Vector3(0.2, 0.2, 0.0)).lerp(perch_pos + Vector3(7.0, 2.4, 2.5), pov_k),
-			lerpf(42.0, 58.0, pov_k)
+			(perch_pos + Vector3(-0.25, 0.16, 0.05)).lerp(perch_pos + Vector3(-12.0, 2.4, -1.2), pov_k),
+			lerpf(42.0, 56.0, pov_k)
 		)
 
 		if t >= 17.6 and not _cues_fired.has("visor_boot"):
@@ -1223,7 +1226,7 @@ func _ensure_iasa_tower() -> void:
 	dish.mesh = dcyl
 	dish.position = Vector3(-0.2, 1.55, 0.0)
 	dish.rotation.z = 0.92
-	dish.material_override = _make_toon_mat(Color(0.78, 0.84, 0.92), 0.35, 0.10)
+	dish.material_override = _make_toon_mat(Color(0.66, 0.74, 0.84), 0.25, 0.02)
 	_radar_dish_pivot.add_child(dish)
 
 	# Crisp Glowing "IASA" Sign Plate above Observation Bay
@@ -1372,7 +1375,7 @@ func _ensure_iasa_tower() -> void:
 
 	var bench_light := OmniLight3D.new()
 	bench_light.light_color = Color(1.0, 0.88, 0.68)
-	bench_light.light_energy = 2.0
+	bench_light.light_energy = 1.15
 	bench_light.omni_range = 6.5
 	bench_light.position = Vector3(4.6, 1.4, -3.4)
 	_iasa_tower.add_child(bench_light)
@@ -1382,14 +1385,14 @@ func _ensure_iasa_tower() -> void:
 	_scientists.append(_make_flat_vector_scientist(
 		Color(0.91, 0.72, 0.58), # Warm peach skin
 		Color(0.14, 0.17, 0.24), # Dark hair
-		Color(0.77, 0.83, 0.89), # Light-gray/blue lab coat
+		Color(0.64, 0.72, 0.84), # Cool light-gray/blue lab coat
 		Color(0.14, 0.44, 0.52), # Teal inner shirt
 		true, false
 	))
 	_scientists.append(_make_flat_vector_scientist(
 		Color(0.62, 0.41, 0.28), # Warm brown skin
 		Color(0.12, 0.14, 0.20), # Dark hair
-		Color(0.71, 0.78, 0.87), # Cool blue-gray lab coat
+		Color(0.58, 0.67, 0.80), # Cool blue-gray lab coat
 		Color(0.79, 0.48, 0.17), # Amber inner shirt
 		false, true
 	))
@@ -1489,7 +1492,7 @@ func _make_flat_vector_scientist(
 	var root := Node3D.new()
 	var mat_skin := _make_toon_mat(skin_col, 0.25, 0.10)
 	var mat_hair := _make_toon_mat(hair_col, 0.20, 0.04)
-	var mat_coat := _make_toon_mat(coat_col, 0.28, 0.08)
+	var mat_coat := _make_toon_mat(coat_col, 0.25, 0.03)
 	var mat_lapel := _make_toon_mat(Color(0.23, 0.30, 0.40), 0.20, 0.06)
 	var mat_trousers := _make_toon_mat(Color(0.12, 0.16, 0.24), 0.20, 0.04)
 	var mat_shirt := _make_toon_mat(shirt_col, 0.25, 0.08)
