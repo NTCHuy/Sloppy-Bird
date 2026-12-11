@@ -6,7 +6,7 @@
 
 An educational Solar System flight adventure built in **Godot 4.3** (GDScript), blending vibrant flat-vector-in-3D cel-toon visuals, wordless *Sky: Children of the Light*-inspired emotional storytelling, true planetary physics, and procedural synthesized audio.
 
-- **Play in Browser (GitHub Pages):** https://ntchuy.github.io/sloppy-bird/
+- **Play in Browser (GitHub Pages):** https://ntchuy.github.io/Sloppy-Bird/
 - **Download Binaries (Android APK, Windows, Linux):** https://github.com/ntchuy/sloppy-bird/releases
 
 ---
