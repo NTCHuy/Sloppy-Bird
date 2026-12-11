@@ -117,14 +117,14 @@ func apply_to_environment(env: Environment) -> void:
 			env.glow_enabled = false
 		GlowQuality.LOW:
 			env.glow_enabled = true
-			env.glow_intensity = 0.20
-			env.glow_strength = 0.50
-			env.glow_bloom = 0.04
+			env.glow_intensity = 0.14
+			env.glow_strength = 0.42
+			env.glow_bloom = 0.01
 		GlowQuality.ON:
 			env.glow_enabled = true
-			env.glow_intensity = 0.38
-			env.glow_strength = 0.68
-			env.glow_bloom = 0.14
+			env.glow_intensity = 0.22
+			env.glow_strength = 0.52
+			env.glow_bloom = 0.02
 
 
 func is_low_or_medium() -> bool:

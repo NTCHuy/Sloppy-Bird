@@ -2525,20 +2525,26 @@ func _make_offshore_wind_turbine(mat: Material) -> Node3D:
 	return root
 
 
-func _sample_ridge_height(x: float, amp: float, freq: float) -> float:
-	return maxf(0.6, amp * (0.55 + 0.45 * sin(x * freq) * cos(x * freq * 0.42)))
+func _sample_ridge_height(x: float, amp: float, freq: float, width: float = 96.0) -> float:
+	var half_w := width * 0.5
+	var t_norm := (x + half_w) / maxf(width, 1.0)
+	var cycles := maxf(roundf(width * freq / TAU), 1.0)
+	var wave := 0.55 + 0.30 * sin(t_norm * TAU * cycles) + 0.15 * cos(t_norm * TAU * cycles * 2.0)
+	return maxf(0.6, amp * wave)
 
 
 func _build_ridge_mesh(width: float, amp: float, freq: float) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var steps := 32
+	var steps := 36
 	var half_w := width * 0.5
 	for i in range(steps):
-		var x0 := lerpf(-half_w, half_w, float(i) / float(steps))
-		var x1 := lerpf(-half_w, half_w, float(i + 1) / float(steps))
-		var y0 := _sample_ridge_height(x0, amp, freq)
-		var y1 := _sample_ridge_height(x1, amp, freq)
+		var u0 := float(i) / float(steps)
+		var u1 := float(i + 1) / float(steps)
+		var x0 := lerpf(-half_w, half_w, u0)
+		var x1 := lerpf(-half_w, half_w, u1)
+		var y0 := _sample_ridge_height(x0, amp, freq, width)
+		var y1 := _sample_ridge_height(x1, amp, freq, width)
 		var b0 := Vector3(x0, -0.5, 0.0)
 		var b1 := Vector3(x1, -0.5, 0.0)
 		var t0 := Vector3(x0, y0, 0.0)

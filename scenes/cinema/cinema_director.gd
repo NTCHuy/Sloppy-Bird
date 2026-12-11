@@ -2422,16 +2422,16 @@ func _build_fp_four_seasons_corridor() -> void:
 		cap.material_override = mat_snow
 		corr.add_child(cap)
 
-	# Soft puffy winter cloud gate at x = -8..-5 that bird bursts through into Beat 4
-	var mat_wcloud := _make_unshaded_mat(Color(0.96, 0.98, 1.0, 0.86))
+	# Soft translucent winter cloud gate at x = -16.5..-14.0 (behind Beat 4 camera so billboard is 100% clear)
+	var mat_wcloud := _make_unshaded_mat(Color(0.95, 0.98, 1.0, 0.48))
 	for cpos in [
-		Vector3(-8.4, 3.8, -2.4), Vector3(-7.6, 0.4, -2.6), Vector3(-7.2, 3.6, 2.6),
-		Vector3(-6.4, 0.6, 2.8), Vector3(-6.8, 4.4, 0.0), Vector3(-6.0, -0.4, 0.2),
+		Vector3(-16.2, 4.4, -3.6), Vector3(-15.4, -1.2, -3.8), Vector3(-14.8, 4.2, 3.6),
+		Vector3(-14.0, -1.0, 3.8), Vector3(-15.2, 5.2, 0.0), Vector3(-14.4, -2.0, 0.0),
 	]:
 		var cl := MeshInstance3D.new()
 		var cls := SphereMesh.new()
-		cls.radius = 1.85
-		cls.height = 2.6
+		cls.radius = 1.10
+		cls.height = 1.65
 		cl.mesh = cls
 		cl.position = cpos
 		cl.material_override = mat_wcloud

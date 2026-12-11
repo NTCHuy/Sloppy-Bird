@@ -266,8 +266,8 @@ class _VisorCanvas extends Control:
 				for hi in range(max_hull):
 					var is_lost_anim := (heart_shake_timer > 0.0 and hi == last_lost_heart_idx)
 					var shake_x := sin(heart_shake_timer * 34.0) * 3.5 * heart_shake_timer if is_lost_anim else 0.0
-					var hc := Vector2(36.0 + float(hi) * 26.0 + shake_x, 52.0)
-					_draw_heart_icon(hc, 8.8, hi < hull, heart_shake_timer if is_lost_anim else 0.0)
+					var hc := Vector2(36.0 + float(hi) * 28.0 + shake_x, 54.0)
+					_draw_heart_icon(hc, 10.0, hi < hull, heart_shake_timer if is_lost_anim else 0.0)
 			return
 
 		# Top-Left Compact World + HI-SCORE Header (Suited Mode)
@@ -377,11 +377,15 @@ class _VisorCanvas extends Control:
 			center + Vector2(sz * 1.02, sz * 0.12),
 		])
 		if filled:
-			draw_colored_polygon(pts, Color(0.98, 0.34, 0.38, 0.96))
-			draw_circle(center + Vector2(-sz * 0.42, -sz * 0.40), sz * 0.19, Color(1.0, 0.92, 0.94, 0.82))
+			var sh_pts := PackedVector2Array()
+			for p in pts:
+				sh_pts.append(p + Vector2(1.2, 1.4))
+			draw_colored_polygon(sh_pts, Color(0.04, 0.08, 0.14, 0.45))
+			draw_colored_polygon(pts, Color(0.98, 0.34, 0.38, 0.98))
+			draw_circle(center + Vector2(-sz * 0.42, -sz * 0.40), sz * 0.19, Color(1.0, 0.92, 0.94, 0.85))
 			var outline := pts.duplicate()
 			outline.append(pts[0])
-			draw_polyline(outline, Color(1.0, 0.96, 0.96, 0.85), 1.3, true)
+			draw_polyline(outline, Color(0.18, 0.08, 0.12, 0.72), 1.5, true)
 		else:
 			if flash > 0.01:
 				draw_colored_polygon(pts, Color(1.0, 0.44, 0.44, 0.52 * flash))
