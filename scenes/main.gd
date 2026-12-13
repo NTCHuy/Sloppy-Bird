@@ -3,6 +3,7 @@ extends Node
 ## and Title / Chapter Select into a seamless single-scene flow.
 
 const SettingsModalScript = preload("res://ui/settings_modal.gd")
+const AboutModalScript = preload("res://ui/about_modal.gd")
 const DebugOverlayScript = preload("res://ui/debug_overlay.gd")
 const LoadingScreenScript = preload("res://ui/loading_screen.gd")
 
@@ -11,14 +12,21 @@ const LoadingScreenScript = preload("res://ui/loading_screen.gd")
 @onready var title_screen: TitleScreen = $TitleScreen
 @onready var settings_modal: SettingsModalScript = $SettingsModal
 @onready var loading_screen: LoadingScreenScript = $LoadingScreen
+var about_modal: AboutModalScript
 
 
 func _ready() -> void:
+	about_modal = AboutModalScript.new()
+	about_modal.name = "AboutModal"
+	add_child(about_modal)
+
 	title_screen.play_story_requested.connect(_on_play_story)
 	title_screen.freeplay_requested.connect(_on_freeplay_requested)
 	title_screen.continue_story_requested.connect(_on_continue_story)
 	title_screen.chapter_launch_requested.connect(_on_chapter_launch)
 	title_screen.settings_requested.connect(settings_modal.open_modal)
+	title_screen.about_requested.connect(about_modal.open_modal)
+	settings_modal.about_requested.connect(about_modal.open_modal)
 
 	stage.bird.telemetry_updated.connect(hud.update_telemetry)
 	stage.bird.hull_changed.connect(hud.update_hull)
@@ -120,7 +128,7 @@ func _on_cutscene_started(_kind: String, caption: String, subtitle: String, skip
 func _on_cutscene_finished(kind: String) -> void:
 	if stage.cinema.mode == CinemaDirector.Mode.GAMEPLAY:
 		hud.hide_cinema_overlay()
-	if kind in ["inter_act_transit", "act_three_finale"]:
+	if kind in ["inter_act_transit", "act_three_finale", "grand_finale"]:
 		hud.hide_act_title_card()
 	if kind in ["prologue", "story_prologue", "stage_intro", "freeplay_intro", "lunar_retro_descent", "reentry_burn", "boss_intro"]:
 		hud.set_gameplay_pausable(true)
@@ -192,7 +200,7 @@ func _on_debug_jump_to_act(act_num: int) -> void:
 			hud.set_hud_visible(false)
 			stage.launch_inter_act_transition("moon")
 		)
-	else:
+	elif act_num == 3:
 		GameState.debug_unlock_all = true
 		GameState.select_chapter_launch("jupiter", GameState.LaunchMode.PLAY_CHAPTER)
 		loading_screen.begin_transition("act3", "res://scenes/world/planet_stage.tscn", func():
@@ -203,12 +211,51 @@ func _on_debug_jump_to_act(act_num: int) -> void:
 			hud.hide_act_two_unlocked()
 			hud.hide_act_two_complete()
 			hud.hide_act_three_complete()
+			hud.hide_campaign_credits()
 			hud.hide_act_title_card()
 			hud.set_hud_mode(false, false)
 			hud.set_high_score(GameState.get_high_score("jupiter"))
 			hud.set_gameplay_pausable(false)
 			hud.set_hud_visible(false)
 			stage.launch_inter_act_transition("jupiter")
+		)
+	elif act_num == 4:
+		GameState.debug_unlock_all = true
+		GameState.select_chapter_launch("heliopause", GameState.LaunchMode.PLAY_CHAPTER)
+		loading_screen.begin_transition("act4", "res://scenes/world/planet_stage.tscn", func():
+			title_screen.visible = false
+			hud.hide_defeat()
+			hud.hide_freeplay_summary()
+			hud.hide_act_one_complete()
+			hud.hide_act_two_unlocked()
+			hud.hide_act_two_complete()
+			hud.hide_act_three_complete()
+			hud.hide_campaign_credits()
+			hud.hide_act_title_card()
+			hud.set_hud_mode(false, false)
+			hud.set_high_score(GameState.get_high_score("heliopause"))
+			hud.set_gameplay_pausable(false)
+			hud.set_hud_visible(false)
+			stage.launch_inter_act_transition("heliopause")
+		)
+	else:
+		GameState.debug_unlock_all = true
+		GameState.select_chapter_launch("accretion_spiral", GameState.LaunchMode.PLAY_CHAPTER)
+		loading_screen.begin_transition("act5", "res://scenes/world/planet_stage.tscn", func():
+			title_screen.visible = false
+			hud.hide_defeat()
+			hud.hide_freeplay_summary()
+			hud.hide_act_one_complete()
+			hud.hide_act_two_unlocked()
+			hud.hide_act_two_complete()
+			hud.hide_act_three_complete()
+			hud.hide_campaign_credits()
+			hud.hide_act_title_card()
+			hud.set_hud_mode(false, false)
+			hud.set_high_score(GameState.get_high_score("accretion_spiral"))
+			hud.set_gameplay_pausable(false)
+			hud.set_hud_visible(false)
+			stage.launch_inter_act_transition("accretion_spiral")
 		)
 
 
@@ -221,6 +268,8 @@ func _on_stage_cleared(planet_id: String, _score: int, has_next: bool) -> void:
 			hud.show_act_two_unlocked()
 		elif planet_id == "venus":
 			hud.show_act_two_complete()
+		elif planet_id == "photon_sphere":
+			hud.show_campaign_credits()
 		elif GameState.is_act_one(planet_id):
 			hud.show_act_one_complete()
 		else:
@@ -252,6 +301,7 @@ func _return_to_title() -> void:
 	hud.hide_act_two_unlocked()
 	hud.hide_act_two_complete()
 	hud.hide_act_three_complete()
+	hud.hide_campaign_credits()
 	stage.start_title_backdrop()
 	title_screen.show_landing()
 
@@ -268,5 +318,6 @@ func _open_chapters_from_hud() -> void:
 	hud.hide_act_two_unlocked()
 	hud.hide_act_two_complete()
 	hud.hide_act_three_complete()
+	hud.hide_campaign_credits()
 	stage.start_title_backdrop()
 	title_screen.open_chapters()

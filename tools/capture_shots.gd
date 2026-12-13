@@ -53,6 +53,12 @@ func _run() -> void:
 			await _cap_act2()
 		"act3":
 			await _cap_act3()
+		"act4":
+			await _cap_act4()
+		"act5":
+			await _cap_act5()
+		"about":
+			await _cap_about()
 		"promo":
 			await _cap_promo()
 		_:
@@ -290,3 +296,78 @@ func _cap_promo() -> void:
 		await process_frame
 	_stage.bird.invuln_timer = 0.0
 	await _capture_settled("05_saturn_rings_flight.png", 4)
+
+
+func _cap_act4() -> void:
+	_hide_debug_overlay_for_promo()
+	# 1. Heliopause & IASA-Voyager escort
+	_gs.select_chapter_launch("heliopause", _gs.LaunchMode.CINEMA_REENTRY)
+	_prepare_stage_view(false, false, true)
+	_stage.launch_planet("heliopause", _gs.LaunchMode.CINEMA_REENTRY)
+	_stage.cinema.enter_gameplay_lock(true)
+	_hud.hide_cinema_overlay()
+	_hud.set_hud_visible(true)
+	_hud.set_gameplay_pausable(false)
+	_stage.is_running_stage = true
+	await _capture_settled("act4_01_heliopause.png", 28)
+
+	# 2. Proxima Centauri b split-horizon twilight + red dwarf sky shader
+	_gs.select_chapter_launch("proxima_b", _gs.LaunchMode.CINEMA_REENTRY)
+	_prepare_stage_view(false, false, true)
+	_stage.launch_planet("proxima_b", _gs.LaunchMode.CINEMA_REENTRY)
+	_stage.cinema.enter_gameplay_lock(true)
+	_hud.hide_cinema_overlay()
+	_hud.set_hud_visible(true)
+	_hud.set_gameplay_pausable(false)
+	_stage.is_running_stage = true
+	await _capture_settled("act4_02_proxima_b.png", 28)
+
+	# 3. Act IV Boss — Voyager Guardian (Rogue Magnetar Probe)
+	_stage._begin_boss_encounter()
+	_stage.cinema.enter_gameplay_lock(true)
+	_hud.hide_cinema_overlay()
+	_hud.set_hud_visible(true)
+	_stage.is_running_stage = true
+	_stage.boss.start_encounter()
+	await _capture_settled("act4_03_magnetar_boss.png", 24)
+
+
+func _cap_act5() -> void:
+	_hide_debug_overlay_for_promo()
+	# 1. Accretion Spiral — black hole gravitational lensing sky + tidal gravity HUD
+	_gs.select_chapter_launch("accretion_spiral", _gs.LaunchMode.CINEMA_REENTRY)
+	_prepare_stage_view(false, false, true)
+	_stage.launch_planet("accretion_spiral", _gs.LaunchMode.CINEMA_REENTRY)
+	_stage.cinema.enter_gameplay_lock(true)
+	_hud.hide_cinema_overlay()
+	_hud.set_hud_visible(true)
+	_hud.set_gameplay_pausable(false)
+	_stage.is_running_stage = true
+	await _capture_settled("act5_01_accretion_spiral.png", 28)
+
+	# 2. Photon Sphere & Singularity Core Final Boss
+	_gs.select_chapter_launch("photon_sphere", _gs.LaunchMode.BOSS_ENCOUNTER)
+	_prepare_stage_view(false, false, true)
+	_stage.launch_planet("photon_sphere", _gs.LaunchMode.BOSS_ENCOUNTER)
+	_stage.cinema.enter_gameplay_lock(true)
+	_hud.hide_cinema_overlay()
+	_hud.set_hud_visible(true)
+	_hud.set_gameplay_pausable(false)
+	_stage.is_running_stage = true
+	_stage.boss.start_encounter()
+	await _capture_settled("act5_02_singularity_boss.png", 26)
+
+	# 3. Grand Finale Epilogue — Pale Blue Dot
+	_stage.launch_grand_finale_epilogue()
+	_hud.hide_cinema_overlay()
+	_hud.set_hud_visible(false)
+	_hud.set_gameplay_pausable(false)
+	await _capture_settled("act5_03_epilogue.png", 26, 2.2)
+
+
+func _cap_about() -> void:
+	_hide_debug_overlay_for_promo()
+	_hud.set_hud_visible(false)
+	_main.title_screen.show_landing()
+	_main.about_modal.open_modal()
+	await _capture_settled("about_modal.png", 18)

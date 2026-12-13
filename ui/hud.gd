@@ -264,37 +264,38 @@ class _VisorCanvas extends Control:
 		_draw_text_shadow(font, Vector2(center_x - hi_w * 0.5, vp.y - 14.0), hi_str, 11, Color(0.76, 0.92, 1.0, 0.84))
 
 		# Strict equipment gating: in bare mode, hide all IASA instruments & telemetry
+		var safe_x := clampf(vp.x * 0.02, 20.0, 38.0)
 		if is_bare:
 			if is_freeplay:
 				var fp_hdr := "EARTH FREEPLAY  ·  HI %04d" % hi_score
-				_draw_text_shadow(font, Vector2(26.0, 32.0), fp_hdr, 14, Color(0.95, 0.98, 1.0, 0.92))
+				_draw_text_shadow(font, Vector2(safe_x, 32.0), fp_hdr, 14, Color(0.95, 0.98, 1.0, 0.92))
 				for hi in range(max_hull):
 					var is_lost_anim := (heart_shake_timer > 0.0 and hi == last_lost_heart_idx)
 					var shake_x := sin(heart_shake_timer * 34.0) * 3.5 * heart_shake_timer if is_lost_anim else 0.0
-					var hc := Vector2(36.0 + float(hi) * 28.0 + shake_x, 54.0)
+					var hc := Vector2(safe_x + 10.0 + float(hi) * 28.0 + shake_x, 54.0)
 					_draw_heart_icon(hc, 10.0, hi < hull, heart_shake_timer if is_lost_anim else 0.0)
 				if weather_notice_timer > 0.0 and not weather_notice_text.is_empty():
 					var w_age := weather_notice_duration - weather_notice_timer
 					var w_env := clampf(w_age / 0.35, 0.0, 1.0) * clampf(weather_notice_timer / 0.65, 0.0, 1.0)
-					_draw_text_shadow(font, Vector2(26.0, 82.0), "WEATHER: %s" % weather_notice_text, 11, Color(0.84, 0.95, 1.0, 0.90 * w_env))
+					_draw_text_shadow(font, Vector2(safe_x, 82.0), "WEATHER: %s" % weather_notice_text, 11, Color(0.84, 0.95, 1.0, 0.90 * w_env))
 			return
 
 		# Top-Left Compact World + HI-SCORE Header (Suited Mode)
 		var hdr_txt := "%s  ·  HI %04d" % [("EARTH FREEPLAY" if is_freeplay else planet_name), hi_score]
-		_draw_text_shadow(font, Vector2(26.0, 32.0), hdr_txt, 14, Color(0.92, 0.96, 1.0, 0.90))
+		_draw_text_shadow(font, Vector2(safe_x, 32.0), hdr_txt, 14, Color(0.92, 0.96, 1.0, 0.90))
 		if in_boss and not boss_name.is_empty():
-			_draw_text_shadow(font, Vector2(26.0, 52.0), "%s · P%d" % [boss_name.to_upper(), boss_phase], 11, Color(1.0, 0.76, 0.32, 0.90))
+			_draw_text_shadow(font, Vector2(safe_x, 52.0), "%s · P%d" % [boss_name.to_upper(), boss_phase], 11, Color(1.0, 0.76, 0.32, 0.90))
 		elif is_freeplay:
-			_draw_text_shadow(font, Vector2(26.0, 52.0), "%s · %d M" % [freeplay_biome_name.to_upper(), freeplay_distance_m], 11, Color(0.55, 0.92, 1.0, 0.88))
+			_draw_text_shadow(font, Vector2(safe_x, 52.0), "%s · %d M" % [freeplay_biome_name.to_upper(), freeplay_distance_m], 11, Color(0.55, 0.92, 1.0, 0.88))
 			if weather_notice_timer > 0.0 and not weather_notice_text.is_empty():
 				var w_age2 := weather_notice_duration - weather_notice_timer
 				var w_env2 := clampf(w_age2 / 0.35, 0.0, 1.0) * clampf(weather_notice_timer / 0.65, 0.0, 1.0)
-				_draw_text_shadow(font, Vector2(26.0, 70.0), "WEATHER: %s" % weather_notice_text, 11, Color(0.84, 0.95, 1.0, 0.90 * w_env2))
+				_draw_text_shadow(font, Vector2(safe_x, 70.0), "WEATHER: %s" % weather_notice_text, 11, Color(0.84, 0.95, 1.0, 0.90 * w_env2))
 
 		# 3. Left True 180-degree Half-Circle Gauges (Upper semi-circles PI -> TAU)
 		var baseline_y := vp.y - 24.0
-		var spd_c := Vector2(68.0, baseline_y)
-		var alt_c := Vector2(170.0, baseline_y)
+		var spd_c := Vector2(safe_x + 42.0, baseline_y)
+		var alt_c := Vector2(safe_x + 144.0, baseline_y)
 		var spd_ratio := clampf(speed_kmh / maxf(speed_max_kmh, 60.0), 0.0, 1.0)
 		var is_mach := (speed_kmh >= 1235.0)
 		var spd_unit := "MACH %.2f" % (speed_kmh / 1234.8) if is_mach else "KM/H"
@@ -448,6 +449,7 @@ var _act_one_complete_overlay: Control
 var _act_two_unlocked_overlay: Control
 var _act_two_complete_overlay: Control
 var _act_complete_overlay: Control
+var _campaign_credits_overlay: Control
 var _act_title_overlay: Control
 var _act_roman_lbl: Label
 var _act_title_lbl: Label
@@ -473,6 +475,8 @@ func _ready() -> void:
 	_act_two_unlocked_overlay.visible = false
 	_act_two_complete_overlay.visible = false
 	_act_complete_overlay.visible = false
+	if _campaign_credits_overlay:
+		_campaign_credits_overlay.visible = false
 	_act_title_overlay.visible = false
 	_top_right_pause_overlay.visible = false
 	SettingsManager.settings_changed.connect(_on_settings_changed)
@@ -816,6 +820,78 @@ func show_act_three_complete() -> void:
 
 func hide_act_three_complete() -> void:
 	_act_complete_overlay.visible = false
+
+
+func show_campaign_credits() -> void:
+	if _campaign_credits_overlay == null:
+		_build_campaign_credits_overlay()
+	_campaign_credits_overlay.visible = true
+
+
+func hide_campaign_credits() -> void:
+	if _campaign_credits_overlay:
+		_campaign_credits_overlay.visible = false
+
+
+func _build_campaign_credits_overlay() -> void:
+	_campaign_credits_overlay = ColorRect.new()
+	_campaign_credits_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	(_campaign_credits_overlay as ColorRect).color = Color(0.02, 0.03, 0.08, 0.86)
+	add_child(_campaign_credits_overlay)
+
+	var cc := CenterContainer.new()
+	cc.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_campaign_credits_overlay.add_child(cc)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(480, 0)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.08, 0.16, 0.96)
+	sb.border_color = Color(0.98, 0.80, 0.36, 0.65)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(18)
+	sb.content_margin_left = 28
+	sb.content_margin_right = 28
+	sb.content_margin_top = 24
+	sb.content_margin_bottom = 24
+	card.add_theme_stylebox_override("panel", sb)
+	cc.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_theme_constant_override("separation", 12)
+	card.add_child(vb)
+
+	var t1 := Label.new()
+	t1.text = "JOURNEY COMPLETE"
+	t1.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t1.add_theme_font_size_override("font_size", 32)
+	t1.add_theme_color_override("font_color", Color(1.0, 0.86, 0.44))
+	vb.add_child(t1)
+
+	var t2 := Label.new()
+	t2.text = "Acts I–V Cleared · Home to Earth"
+	t2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t2.add_theme_font_size_override("font_size", 15)
+	t2.add_theme_color_override("font_color", Color(0.76, 0.92, 1.0))
+	vb.add_child(t2)
+
+	var t3 := Label.new()
+	t3.text = "Created by Huy Nguyen\nGodot 4.3 · MIT License"
+	t3.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t3.add_theme_font_size_override("font_size", 14)
+	t3.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
+	vb.add_child(t3)
+
+	var btn := Button.new()
+	btn.text = "Return to Title"
+	btn.custom_minimum_size = Vector2(200, 44)
+	btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	btn.pressed.connect(func():
+		hide_campaign_credits()
+		return_to_title_requested.emit()
+	)
+	vb.add_child(btn)
 
 
 func show_act_title_card(act_roman: String, act_subtitle: String, badge_text: String = "") -> void:

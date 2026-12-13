@@ -90,8 +90,8 @@ func step_boss(delta: float, bird: SloppyBird, camera: Camera3D = null) -> void:
 		var part := _spin_parts[i]
 		if is_instance_valid(part):
 			part.rotation.y += delta * (1.2 + float(i) * 0.35) * spin_mult
-			if boss_id == "great_red_spot" or boss_id == "great_dark_spot":
-				part.rotation.z -= delta * 1.4 * spin_mult
+			if boss_id in ["great_red_spot", "great_dark_spot", "rogue_magnetar_probe", "singularity_core"]:
+				part.rotation.z -= delta * (1.8 if boss_id == "singularity_core" else 1.4) * spin_mult
 
 	if _calming:
 		_calm_fade = maxf(_calm_fade - delta * 0.55, 0.0)
@@ -101,24 +101,26 @@ func step_boss(delta: float, bird: SloppyBird, camera: Camera3D = null) -> void:
 	if not active:
 		return
 
-	var is_rebalanced := boss_id in ["dust_devil_colossus", "sulfuric_super_cell", "great_red_spot", "cryovolcano_geyser", "great_dark_spot"]
+	var is_rebalanced := boss_id in ["dust_devil_colossus", "sulfuric_super_cell", "great_red_spot", "cryovolcano_geyser", "great_dark_spot", "rogue_magnetar_probe", "singularity_core"]
 	var max_concurrent := (1 if current_phase == 1 else 2) if is_rebalanced else 4
 
-	if boss_id == "great_dark_spot":
+	if boss_id in ["great_dark_spot", "rogue_magnetar_probe", "singularity_core"]:
 		if _vortex_telegraph > 0.0:
 			_vortex_telegraph -= delta
 			if _vortex_telegraph <= 0.0:
-				_vortex_pull_timer = 1.55
+				_vortex_pull_timer = 1.65 if boss_id == "singularity_core" else 1.55
 		elif _vortex_pull_timer > 0.0:
 			_vortex_pull_timer -= delta
 			if bird.gyro_timer <= 0.0:
-				bird.velocity.y += clampf((global_position.y - bird.global_position.y) * 2.2, -3.2, 3.2) * delta
-				bird.velocity.x += 1.35 * delta
+				var pull_y := 2.8 if boss_id == "singularity_core" else (2.4 if boss_id == "rogue_magnetar_probe" else 2.2)
+				var pull_x := 1.85 if boss_id == "singularity_core" else (1.5 if boss_id == "rogue_magnetar_probe" else 1.35)
+				bird.velocity.y += clampf((global_position.y - bird.global_position.y) * pull_y, -3.8, 3.8) * delta
+				bird.velocity.x += pull_x * delta
 		else:
 			_vortex_cooldown -= delta
 			if _vortex_cooldown <= 0.0:
 				_vortex_telegraph = TELEGRAPH_DURATION
-				_vortex_cooldown = maxf(4.8 - float(current_phase) * 0.45, 3.4)
+				_vortex_cooldown = maxf(4.6 - float(current_phase) * 0.45, 3.2)
 
 	_hazard_timer -= delta
 	if _hazard_timer <= 0.0:
@@ -168,7 +170,7 @@ func collect_visor_overlay_data(camera: Camera3D) -> Dictionary:
 				"to": camera.unproject_position(to_w),
 				"progress": 1.0 - clampf(float(tg["time_left"]) / float(tg["duration"]), 0.0, 1.0),
 			})
-	if boss_id == "great_dark_spot" and _vortex_telegraph > 0.0:
+	if boss_id in ["great_dark_spot", "rogue_magnetar_probe", "singularity_core"] and _vortex_telegraph > 0.0:
 		var vp_prog := 1.0 - clampf(_vortex_telegraph / TELEGRAPH_DURATION, 0.0, 1.0)
 		for sign_y in [-1.0, 1.0]:
 			var v_from := Vector3(global_position.x - 9.5, global_position.y + sign_y * 2.8, 0.0)
@@ -232,6 +234,25 @@ func _build_cached_assets() -> void:
 			h_mat.emission_enabled = true
 			h_mat.emission = Color(0.45, 0.90, 1.0)
 			h_mat.emission_energy_multiplier = 1.35
+		"rogue_magnetar_probe":
+			var mag_bolt := BoxMesh.new()
+			mag_bolt.size = Vector3(1.65, 0.42, 0.42)
+			_hazard_mesh = mag_bolt
+			h_mat.albedo_color = Color(1.0, 0.62, 0.24)
+			h_mat.emission_enabled = true
+			h_mat.emission = Color(1.0, 0.34, 0.18)
+			h_mat.emission_energy_multiplier = 1.5
+		"singularity_core":
+			var lens_orb := SphereMesh.new()
+			lens_orb.radius = 0.62
+			lens_orb.height = 1.24
+			lens_orb.radial_segments = 10
+			lens_orb.rings = 8
+			_hazard_mesh = lens_orb
+			h_mat.albedo_color = Color(0.76, 0.42, 1.0)
+			h_mat.emission_enabled = true
+			h_mat.emission = Color(1.0, 0.68, 0.22)
+			h_mat.emission_energy_multiplier = 1.65
 		_:
 			var shard := PrismMesh.new()
 			shard.size = Vector3(1.25, 0.58, 0.58)
@@ -260,7 +281,7 @@ func _build_cached_assets() -> void:
 	_telegraph_mesh.rings = 6
 	_telegraph_mat = StandardMaterial3D.new()
 	_telegraph_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_telegraph_mat.albedo_color = Color(0.42, 0.94, 1.0) if boss_id == "cryovolcano_geyser" else (Color(0.56, 0.82, 1.0) if boss_id == "great_dark_spot" else Color(1.0, 0.66, 0.24))
+	_telegraph_mat.albedo_color = Color(0.42, 0.94, 1.0) if boss_id == "cryovolcano_geyser" else (Color(0.82, 0.50, 1.0) if boss_id == "singularity_core" else (Color(0.56, 0.82, 1.0) if boss_id in ["great_dark_spot", "rogue_magnetar_probe"] else Color(1.0, 0.66, 0.24)))
 
 
 func _pick_fair_y(bird: SloppyBird) -> float:
@@ -328,7 +349,7 @@ func _queue_hazard_telegraph(bird: SloppyBird) -> void:
 			radius = 0.72
 			spin = false
 		_:
-			# Great Dark Spot Vortex: 3 telegraphed phases (Hail-Diamond -> Volley -> Wind-Shear Corridor)
+			# Great Dark Spot Vortex / Magnetar / Singularity Core: 3 telegraphed phases
 			if current_phase == 2 and _hazards.is_empty() and _telegraphs.is_empty():
 				var y1 := clampf(bird.global_position.y, -2.6, 2.8)
 				var y2 := y1 + (3.5 if y1 < 0.0 else -3.5)
@@ -560,6 +581,62 @@ func _build_boss_visuals() -> void:
 				spire.material_override = _storm_mat(primary.lerp(accent, float(i) / 5.0), 0.76)
 				_visual_root.add_child(spire)
 				_spin_parts.append(spire)
+		"rogue_magnetar_probe":
+			# Voyager Guardian — Rogue Magnetar Probe (Act IV Boss)
+			var core_m := MeshInstance3D.new()
+			var c_sph := SphereMesh.new()
+			c_sph.radius = 1.15
+			c_sph.height = 2.30
+			core_m.mesh = c_sph
+			core_m.material_override = _storm_mat(Color(0.18, 0.22, 0.34), 0.98)
+			_visual_root.add_child(core_m)
+			_spin_parts.append(core_m)
+			for i in range(3):
+				var gring := MeshInstance3D.new()
+				var gtor := TorusMesh.new()
+				gtor.inner_radius = 1.55 + float(i) * 0.72
+				gtor.outer_radius = 1.82 + float(i) * 0.72
+				gring.mesh = gtor
+				gring.rotation = Vector3(0.45 * float(i), 0.25 * float(i), 0.35 * float(i))
+				var rcol := Color(0.98, 0.74, 0.28) if i % 2 == 0 else Color(0.38, 0.88, 1.0)
+				gring.material_override = _storm_mat(rcol, 0.92)
+				_visual_root.add_child(gring)
+				_spin_parts.append(gring)
+			for si in range(4):
+				var shard := MeshInstance3D.new()
+				var sbox := BoxMesh.new()
+				sbox.size = Vector3(0.55, 1.25, 0.35)
+				shard.mesh = sbox
+				var sang := float(si) * (TAU / 4.0)
+				shard.position = Vector3(cos(sang) * 2.4, sin(sang) * 2.4, 0.0)
+				shard.rotation.z = sang
+				shard.material_override = _storm_mat(Color(0.98, 0.44, 0.22), 0.92)
+				_visual_root.add_child(shard)
+				_spin_parts.append(shard)
+		"singularity_core":
+			# The Singularity Core (Act V Final Boss)
+			var void_core := MeshInstance3D.new()
+			var vsph := SphereMesh.new()
+			vsph.radius = 1.42
+			vsph.height = 2.84
+			void_core.mesh = vsph
+			var vmat := StandardMaterial3D.new()
+			vmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			vmat.albedo_color = Color(0.01, 0.008, 0.025)
+			void_core.material_override = vmat
+			_visual_root.add_child(void_core)
+			_spin_parts.append(void_core)
+			for i in range(4):
+				var pring := MeshInstance3D.new()
+				var ptor := TorusMesh.new()
+				ptor.inner_radius = 1.56 + float(i) * 0.68
+				ptor.outer_radius = 1.84 + float(i) * 0.68
+				pring.mesh = ptor
+				pring.rotation = Vector3(PI * 0.5 - 0.32 * float(i % 2), 0.0, 0.28 * float(i))
+				var pcol := Color(1.0, 0.72, 0.22) if i % 2 == 0 else Color(0.68, 0.36, 1.0)
+				pring.material_override = _storm_mat(pcol, 0.94)
+				_visual_root.add_child(pring)
+				_spin_parts.append(pring)
 		_:
 			# Great Dark Spot Vortex (Neptune) with bright white companion cirrus clouds
 			primary = Color(0.08, 0.14, 0.48)

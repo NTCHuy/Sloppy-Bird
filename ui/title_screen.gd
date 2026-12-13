@@ -10,6 +10,7 @@ signal freeplay_requested
 signal continue_story_requested
 signal chapter_launch_requested(planet_id: String, mode: GameState.LaunchMode)
 signal settings_requested
+signal about_requested
 
 
 class _GearIcon extends Control:
@@ -163,6 +164,10 @@ func _build_ui() -> void:
 		_logbook_modal.visible = true
 	)
 	btn_col.add_child(_logbook_btn)
+
+	var about_btn := _make_menu_button("About", false)
+	about_btn.pressed.connect(func(): about_requested.emit())
+	btn_col.add_child(about_btn)
 
 	# Chapters Modal
 	_chapters_modal = _build_overlay_shell("CHAPTERS", func(): show_landing())

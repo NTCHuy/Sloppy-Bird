@@ -13,6 +13,8 @@ const SHADER_PATHS := [
 	"res://shaders/reentry_plasma.gdshader",
 	"res://shaders/stylized_planet.gdshader",
 	"res://shaders/visor_vignette.gdshader",
+	"res://shaders/proxima_twilight.gdshader",
+	"res://shaders/singularity_sky.gdshader",
 ]
 
 const LOADING_TIPS := {
@@ -31,6 +33,16 @@ const LOADING_TIPS := {
 		"Jupiter's upper jet streams boost forward speed—lower bands push back.",
 		"Aerogel Cryo Shields lock deep-freeze insulation at 0% for 12s.",
 		"Watch the visor's dashed target-lock lines to dodge boss volleys.",
+	],
+	"act4": [
+		"In Heliopause microgravity, gentle RCS puffs conserve velocity.",
+		"Use basalt rock arches or Aerogel Shields to survive Proxima flares.",
+		"Engage Gyro Stabilizer to nullify cosmic-ray bow-shock pushes.",
+	],
+	"act5": [
+		"Tidal gravity grows stronger the lower you fly near the accretion disk.",
+		"Stay higher along the photon sphere for lighter apparent weight.",
+		"Calm the Singularity Core's resonance rings to slingshot home.",
 	],
 	"freeplay": [
 		"Grab the rare IASA Full Suit orb to smash obstacles past Mach 1.",
@@ -56,6 +68,10 @@ class _SkyBackdropCanvas extends Control:
 				_draw_act2_space_mars(vp)
 			"act3":
 				_draw_act3_giants(vp)
+			"act4":
+				_draw_act4_interstellar(vp)
+			"act5":
+				_draw_act5_singularity(vp)
 			"freeplay":
 				_draw_freeplay_panorama(vp)
 			_:
@@ -153,6 +169,37 @@ class _SkyBackdropCanvas extends Control:
 		draw_arc(Vector2.ZERO, 68.0, 0.0, TAU, 36, Color(0.86, 0.78, 0.56, 0.55), 8.0, true)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		draw_circle(sat_c, 36.0, Color(0.92, 0.82, 0.58, 0.98))
+
+	func _draw_act4_interstellar(vp: Vector2) -> void:
+		_draw_sky_gradient(vp, Color(0.02, 0.03, 0.09), Color(0.16, 0.10, 0.24), Color(0.68, 0.24, 0.14), 0.62)
+		for i in range(42):
+			var sx := fmod(float(i * 197 + 19), 1000.0) / 1000.0 * vp.x
+			var sy := fmod(float(i * 313 + 53), 1000.0) / 1000.0 * (vp.y * 0.72)
+			var tw := 0.45 + 0.55 * sin(anim_time * 2.0 + float(i))
+			draw_circle(Vector2(sx, sy), 1.4 if i % 4 == 0 else 1.0, Color(0.95, 0.96, 1.0, 0.78 * tw))
+		# Huge crimson red dwarf star near right horizon
+		var rd_c := Vector2(vp.x * 0.76, vp.y * 0.58)
+		draw_circle(rd_c, 128.0, Color(1.0, 0.34, 0.16, 0.16))
+		draw_circle(rd_c, 82.0, Color(1.0, 0.48, 0.22, 0.32))
+		draw_circle(rd_c, 52.0, Color(1.0, 0.74, 0.42, 0.92))
+		# Golden Plaque Voyager silhouette on upper left
+		var vc := Vector2(vp.x * 0.24, vp.y * 0.30)
+		draw_arc(vc, 26.0, -PI * 0.75, PI * 0.25, 20, Color(0.92, 0.96, 1.0, 0.88), 3.0, true)
+		draw_rect(Rect2(vc + Vector2(-8.0, 8.0), Vector2(18.0, 12.0)), Color(0.98, 0.80, 0.30, 0.95), true)
+		draw_line(vc + Vector2(-24.0, 26.0), vc + Vector2(22.0, -18.0), Color(0.76, 0.86, 0.96, 0.65), 1.8, true)
+
+	func _draw_act5_singularity(vp: Vector2) -> void:
+		_draw_sky_gradient(vp, Color(0.02, 0.01, 0.06), Color(0.14, 0.06, 0.24), Color(0.46, 0.20, 0.10), 0.58)
+		var bh_c := Vector2(vp.x * 0.50, vp.y * 0.44)
+		# Doppler-shifted accretion disk glow
+		draw_set_transform(bh_c, -0.18, Vector2(2.6, 0.42))
+		draw_arc(Vector2.ZERO, 96.0, PI * 0.5, PI * 1.5, 28, Color(1.0, 0.68, 0.20, 0.82), 14.0, true)
+		draw_arc(Vector2.ZERO, 96.0, -PI * 0.5, PI * 0.5, 28, Color(0.60, 0.30, 1.0, 0.78), 14.0, true)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		# Einstein photon ring & black hole shadow
+		draw_circle(bh_c, 78.0, Color(1.0, 0.72, 0.30, 0.18))
+		draw_arc(bh_c, 62.0, 0.0, TAU, 36, Color(1.0, 0.92, 0.72, 0.94), 3.6, true)
+		draw_circle(bh_c, 58.0, Color(0.01, 0.008, 0.02, 1.0))
 
 	func _draw_freeplay_panorama(vp: Vector2) -> void:
 		_draw_sky_gradient(vp, Color(0.14, 0.46, 0.84), Color(0.46, 0.78, 0.92), Color(1.0, 0.82, 0.52), 0.54)

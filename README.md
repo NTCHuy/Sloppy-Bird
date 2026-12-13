@@ -30,11 +30,12 @@ An educational Solar System flight adventure built in **Godot 4.3** (GDScript), 
   - In **Bare Wings** (Act I & bare Earth Freeplay), only the lower-center score and `HI-SCORE` are shown.
   - Once equipped with the **IASA Flight Visor / Armored EVA**, the HUD unlocks true 180° half-circle `SPEED` (`KM/H`) and `ALTITUDE` (`KM`) gauges, a clean stage progress arc, borderless `G / WT / PRESS / HULL / SYS` telemetry, and curved focal visor arcs.
 - **Visceral Physical Wind Gusts & Power-Ups:** Active crosswind corridors apply physical deceleration, 3D pitch/roll turbulence wobble, trailing vortex particles, 3-axis trauma camera shake, and roaring wind audio—counterable with rapid rhythmic flaps or **Gyroscope Stabilizer (`GYRO • WIND LOCK`)**, alongside **Aerogel Thermal Shield (`HEAT` / `CRYO`)**, **Ion Boost**, and **Nanobot Hull Patch**.
-- **Story Mode (Acts I–III Playable) + Coming Soon Roadmap:**
+- **Story Mode (Complete 5-Act Campaign — Chapters 1–12):**
   - **Act I — Bare Wings:** Earth Coastal Cliffs, Stratospheric Gale, and the 5-beat IASA Aerospace Tower cutscene.
   - **Act II — Cradle of Gravity:** Moon, Mars, and Venus.
   - **Act III — Lords of the Storm:** Jupiter, Saturn, and The Ice Giants (Uranus & Neptune) culminating at **IASA-Voyager**.
-  - **Acts IV–Final (`COMING SOON`):** *The Golden Plaque* (Kuiper Belt), *The Stellar Graveyard*, and *Event Horizon*.
+  - **Act IV — The Golden Plaque:** Heliopause & Oort Cloud (Voyager escort & bow-shock waves) and Proxima Centauri b (tidally locked twilight zone, stellar flares & **Voyager Guardian**).
+  - **Act V — Singularity:** The Accretion Spiral (tidal gravity `18 → 32 m/s²`), Photon Sphere & **The Singularity Core** final boss, and the **Pale Blue Dot** epilogue.
 - **Earth Freeplay Mode (6 Endless Biomes + Dynamic Weather):** Endless procedural flight cycling through **Rural & Farmland**, **Coastal & Archipelago**, **Suburban & Industrial**, **Skyscraper Metropolitan**, **Dense Forests & Mountains**, and **Desert & Canyons** with a 5-state dynamic weather cycle (**Clear Golden**, **Rain Squall**, **Snowfall**, **Autumn Breeze**, **Morning Mist**) and persistent per-world high scores (`user://save_data.cfg`).
 
 ---
@@ -51,6 +52,10 @@ An educational Solar System flight adventure built in **Godot 4.3** (GDScript), 
 | **6** | **Jupiter** | `24.79 m/s²` | `2.4 atm` | Neutral | Crushing `2.53 g` pull, opposing jet-stream bands, **Great Red Spot Leviathan** |
 | **7** | **Saturn** | `10.44 m/s²` | `1.4 atm` | Cryo Cold (`CRYO`) | Sweeping sunlit ice rings, tumbling ring shards, **Cryovolcano Geyser** |
 | **8** | **Uranus → Neptune** | `8.69 → 11.15 m/s²` | `1.3 → 1.5 atm` | Cryo Cold (`CRYO`) | Tilted methane crosswinds → supersonic cobalt twilight, **Great Dark Spot Vortex** |
+| **9** | **Heliopause & Oort Cloud** | `0.001 m/s²` | `0 atm` | Neutral | Microgravity RCS escort beside **IASA-Voyager**, cosmic-ray bow-shock waves |
+| **10** | **Proxima Centauri b** | `11.2 m/s²` | `0.8 atm` | Extreme Heat (`HEAT`) | Tidally locked twilight zone, stellar flare surges, **Voyager Guardian** |
+| **11** | **The Accretion Spiral** | `18 → 32 m/s²` | `0.05 atm` | Extreme Heat (`HEAT`) | Altitude-dependent tidal gravity, Doppler-shifted black hole sky shader |
+| **12** | **Photon Sphere** | `20 → 34 m/s²` | `0.02 atm` | Extreme Heat (`HEAT`) | Frame-dragging escape, **The Singularity Core** boss, Pale Blue Dot epilogue |
 
 ---
 
@@ -90,6 +95,14 @@ Accessible from the Title Screen gear icon or Pause menu (`user://settings.cfg`)
 4. Multi-platform export presets (`Android Normal`, `Android Debug`, `Windows Desktop`, `Linux`, and single-threaded `Web`) are preconfigured in [`export_presets.cfg`](export_presets.cfg) and automated via [`.github/workflows/release.yml`](.github/workflows/release.yml).
 
 ---
+
+## About & Contact
+
+- **Developer:** Huy Nguyen
+- **GitHub:** [ntchuy/Sloppy-Bird](https://github.com/ntchuy/Sloppy-Bird)
+- **Facebook:** [Nguyễn Trần Công Huy](https://www.facebook.com/nguyentranconghuy09/)
+- **Discord:** [`huy1612`](https://discord.com/users/561504993870479364)
+- **X:** [Huy Nguyen](https://x.com/huy161209)
 
 ## License
 

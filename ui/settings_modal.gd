@@ -3,6 +3,8 @@ extends CanvasLayer
 ## Minimalist flat-vector Graphics Settings modal with Low/Medium/High presets
 ## and individual overrides optimized for mid-range Android devices.
 
+signal about_requested
+
 var _backdrop: ColorRect
 var _preset_btns: Dictionary = {}
 var _scale_btns: Dictionary = {}
@@ -96,6 +98,15 @@ func _build_ui() -> void:
 	title.add_theme_font_size_override("font_size", 22)
 	title.add_theme_color_override("font_color", Color(1.0, 0.95, 0.82))
 	hdr.add_child(title)
+
+	var about_btn := Button.new()
+	about_btn.text = "About"
+	about_btn.custom_minimum_size = Vector2(88, 42)
+	about_btn.pressed.connect(func():
+		close_modal()
+		about_requested.emit()
+	)
+	hdr.add_child(about_btn)
 
 	var done_btn := Button.new()
 	done_btn.text = "Done"

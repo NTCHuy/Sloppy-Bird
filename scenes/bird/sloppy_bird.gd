@@ -403,6 +403,7 @@ func trigger_flap_or_rcs_up() -> void:
 	if is_airless:
 		velocity.y = clampf(velocity.y + impulse, -6.5, 7.2)
 		velocity.x = clampf(velocity.x + float(planet.get("rcs_horizontal_impulse", 4.6)) * 0.28, 2.2, 11.5)
+		_squash_vec = Vector3(1.08, 0.90, 1.06)
 		_emit_rcs_puff(_rcs_up_particles)
 		AudioDirector.play_rcs_puff()
 		rcs_or_flap_triggered.emit(true)
@@ -418,7 +419,8 @@ func trigger_flap_or_rcs_up() -> void:
 			velocity.x = lerpf(velocity.x, target_vx, 0.35)
 		_flap_anim = 1.0
 		_wake_downwash = 1.0
-		AudioDirector.play_flap(clampf(1.18 - float(planet.get("gravity_m_s2", 9.81)) * 0.015, 0.72, 1.25))
+		_squash_vec = Vector3(1.10, 0.88, 1.06)
+		AudioDirector.play_flap(clampf(1.18 - PlanetsData.compute_effective_gravity(planet, global_position.y) * 0.015, 0.72, 1.25))
 		rcs_or_flap_triggered.emit(false)
 
 
@@ -523,6 +525,7 @@ func take_damage(bounce_dir_y: float = 0.0, from_heat: bool = false) -> bool:
 	current_hull = maxi(current_hull - 1, 0)
 	GameState.active_hull = current_hull
 	invuln_timer = 1.55
+	_squash_vec = Vector3(0.84, 1.18, 1.10)
 	if not from_heat:
 		velocity.y = clampf(bounce_dir_y * 5.2, -5.5, 6.2)
 	AudioDirector.play_hull_hit()
@@ -632,7 +635,7 @@ func _update_timers(delta: float) -> void:
 
 
 func _step_planetary_physics(delta: float) -> void:
-	var g_real := float(planet.get("gravity_m_s2", 9.81))
+	var g_real := PlanetsData.compute_effective_gravity(planet, global_position.y)
 	var g_world := g_real * PlanetsData.WORLD_GRAVITY_SCALE
 	var is_airless := bool(planet.get("airless", false))
 	var max_fall := float(planet.get("max_fall_speed", 11.2))
@@ -642,6 +645,9 @@ func _step_planetary_physics(delta: float) -> void:
 	var cruise := float(planet.get("cruise_speed", 7.8)) * speed_mult * pace
 
 	velocity.y -= g_world * delta
+	if is_airless and g_real < 0.05:
+		# Gentle microgravity RCS stabilizer damping for Heliopause playability
+		velocity.y = lerpf(velocity.y, 0.0, clampf(delta * 0.65, 0.0, 1.0))
 
 	current_density = PlanetsData.compute_air_density(planet, global_position.y)
 	current_pressure = PlanetsData.compute_pressure_atm(planet, global_position.y)
@@ -795,6 +801,8 @@ func _update_visual_rig(delta: float) -> void:
 
 	var target_morph := 1.0 if supersonic_timer > 0.0 else 0.0
 	_supersonic_morph = lerpf(_supersonic_morph, target_morph, clampf(delta * 7.5, 0.0, 1.0))
+	if not is_cinematic:
+		_squash_vec = _squash_vec.lerp(Vector3.ONE, clampf(delta * 12.0, 0.0, 1.0))
 
 	var growth_scale := Vector3(0.56, 0.66, 0.66).lerp(Vector3.ONE, _growth_stage)
 	var sleek_scale := Vector3.ONE.lerp(Vector3(1.26, 0.80, 0.82), _supersonic_morph)

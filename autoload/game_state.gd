@@ -41,6 +41,7 @@ var best_scores: Dictionary = {}
 var high_scores: Dictionary = {}
 var act_two_unlocked: bool = false
 var act_four_preview_unlocked: bool = false
+var campaign_completed: bool = false
 var is_freeplay_mode: bool = false
 var pipelines_prewarmed: bool = false
 
@@ -75,7 +76,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func is_planet_unlocked(planet_id: String) -> bool:
-	if planet_id in ["earth", "earth_gale", "moon", "mars", "venus", "jupiter", "saturn", "uranus", "neptune"]:
+	if planet_id in ["earth", "earth_gale", "moon", "mars", "venus", "jupiter", "saturn", "uranus", "neptune", "heliopause", "proxima_b", "accretion_spiral", "photon_sphere"]:
 		return true
 	return debug_unlock_all
 
@@ -114,7 +115,11 @@ func get_loading_theme_for_planet(planet_id: String, freeplay: bool = false) -> 
 		return "act1"
 	elif act_num == 2:
 		return "act2"
-	return "act3"
+	elif act_num == 3:
+		return "act3"
+	elif act_num == 4:
+		return "act4"
+	return "act5"
 
 
 func is_debug_build() -> bool:
@@ -134,7 +139,7 @@ func set_debug_pace_multiplier(val: float) -> void:
 func get_suit_state_for_planet(planet_id: String) -> SuitState:
 	if is_act_one(planet_id):
 		return SuitState.BARE
-	if planet_id in ["moon", "venus", "jupiter", "saturn", "uranus", "neptune"]:
+	if planet_id in ["moon", "venus", "jupiter", "saturn", "uranus", "neptune", "heliopause", "proxima_b", "accretion_spiral", "photon_sphere"]:
 		return SuitState.ARMORED_EVA
 	return SuitState.IASA_SUITED
 
@@ -169,8 +174,18 @@ func get_suit_tier_for_planet(planet_id: String) -> int:
 			return 3
 		"uranus", "neptune":
 			return 4
+		"heliopause", "proxima_b":
+			return 4
+		"accretion_spiral", "photon_sphere":
+			return 5
 		_:
 			return 0
+
+
+func mark_campaign_completed() -> void:
+	campaign_completed = true
+	save_game()
+	state_changed.emit()
 
 
 func get_bird_weight_kg(gravity_m_s2: float) -> float:
@@ -320,6 +335,7 @@ func save_game() -> void:
 		"best_scores": best_scores,
 		"act_two_unlocked": act_two_unlocked,
 		"act_four_preview_unlocked": act_four_preview_unlocked,
+		"campaign_completed": campaign_completed,
 		"ghost_arc_enabled": ghost_arc_enabled,
 		"audio_muted": audio_muted,
 	}
@@ -348,6 +364,7 @@ func load_save() -> void:
 		best_scores = parsed["best_scores"]
 	act_two_unlocked = bool(parsed.get("act_two_unlocked", false))
 	act_four_preview_unlocked = bool(parsed.get("act_four_preview_unlocked", false))
+	campaign_completed = bool(parsed.get("campaign_completed", false))
 	ghost_arc_enabled = bool(parsed.get("ghost_arc_enabled", true))
 	audio_muted = bool(parsed.get("audio_muted", false))
 	AudioServer.set_bus_mute(0, audio_muted)

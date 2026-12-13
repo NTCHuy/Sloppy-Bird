@@ -396,6 +396,33 @@ func play_act_three_finale_voyager(voyager_pos: Vector3) -> void:
 	)
 
 
+func play_grand_finale_epilogue() -> void:
+	_begin_camera_transition(1.0)
+	mode = Mode.ACT_THREE_FINALE
+	_kind_name = "grand_finale"
+	_elapsed = 0.0
+	_duration = 7.6
+	_skippable = true
+	_skip_hold = 0.0
+	_cues_fired.clear()
+	if bird:
+		bird.set_cinematic_mode(true)
+		bird.apply_suit_state(GameState.SuitState.ARMORED_EVA)
+		bird.set_armor_scorch_wear(1.0)
+		bird.set_vacuum_trail_mode(true)
+		bird.global_position = Vector3(-10.5, -0.4, 0.0)
+		bird.rotation = Vector3.ZERO
+		bird.set_orbital_boost(true)
+		bird.set_reentry_burn(0.65)
+	AudioDirector.play_victory_fanfare()
+	cutscene_started.emit(
+		_kind_name,
+		"Out of the photon sphere, Sloppy Bird glides home toward a pale blue dot.",
+		"EVENT HORIZON SLINGSHOT · JOURNEY COMPLETE",
+		true
+	)
+
+
 func play_lunar_retro_descent(planet: Dictionary) -> void:
 	_begin_camera_transition(0.65)
 	mode = Mode.LUNAR_RETRO_DESCENT
@@ -720,17 +747,38 @@ func _process_ice_giant_skim(delta: float) -> void:
 
 
 func _process_act_three_finale(delta: float) -> void:
+	if _kind_name == "grand_finale":
+		_process_grand_finale_epilogue(delta)
+		return
 	var t := clampf(_elapsed / _duration, 0.0, 1.0)
 	var k := _ease_in_out_cubic(t)
 	bird.global_position += Vector3(2.8 * delta, sin(t * PI) * 0.28 * delta, 0.0)
 	bird.rotation = Vector3(sin(t * TAU) * 0.05, 0.0, 0.04)
 	if t >= 0.20 and not _cues_fired.has("act4_tease"):
 		_cues_fired["act4_tease"] = true
-		act_title_card_requested.emit("ACT IV", "THE GOLDEN PLAQUE", "COMING SOON")
+		act_title_card_requested.emit("ACT IV", "THE GOLDEN PLAQUE", "")
 	var cam_offset := Vector3(lerpf(-5.4, -3.8, k), lerpf(1.2, 0.8, k), lerpf(8.6, 6.8, k))
 	var look_target := bird.global_position + Vector3(14.0, 1.0, -10.0)
 	_apply_camera_pose(bird.global_position + cam_offset, look_target, lerpf(52.0, 46.0, k))
 	if t >= 1.0:
+		_finish_current_cutscene()
+
+
+func _process_grand_finale_epilogue(delta: float) -> void:
+	var t := clampf(_elapsed / _duration, 0.0, 1.0)
+	var k := _ease_in_out_quint(t)
+	bird.global_position += Vector3(lerpf(6.5, 2.2, k) * delta, lerpf(0.8, 0.15, k) * delta, 0.0)
+	bird.rotation = Vector3(sin(t * TAU) * 0.04, 0.0, lerpf(0.18, 0.02, k))
+	bird.set_reentry_burn(maxf(0.65 * (1.0 - t * 2.2), 0.0))
+	if t >= 0.35 and not _cues_fired.has("home_title"):
+		_cues_fired["home_title"] = true
+		act_title_card_requested.emit("EPILOGUE", "PALE BLUE DOT", "")
+	var cam_offset := Vector3(lerpf(-4.2, -5.8, k), lerpf(0.6, 1.4, k), lerpf(6.2, 9.8, k))
+	var look_target := bird.global_position + Vector3(14.0, 0.8, -16.0)
+	_apply_camera_pose(bird.global_position + cam_offset + _aero_sway(_elapsed, 0.05), look_target, lerpf(56.0, 44.0, k))
+	if t >= 1.0:
+		if bird:
+			bird.set_reentry_burn(0.0)
 		_finish_current_cutscene()
 
 

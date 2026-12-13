@@ -20,6 +20,8 @@ const PlanetsData = preload("res://data/planets.gd")
 const StoryActsData = preload("res://data/story_acts.gd")
 const PLANET_SHADER = preload("res://shaders/stylized_planet.gdshader")
 const ATMO_SHADER = preload("res://shaders/atmosphere.gdshader")
+const PROXIMA_SKY_SHADER = preload("res://shaders/proxima_twilight.gdshader")
+const SINGULARITY_SKY_SHADER = preload("res://shaders/singularity_sky.gdshader")
 const BIRD_SCENE = preload("res://scenes/bird/sloppy_bird.tscn")
 
 @onready var camera: Camera3D = $Camera3D
@@ -110,6 +112,18 @@ var _neptune_supersonic_ribbons: Array[MeshInstance3D] = []
 var _neptune_cirrus_clouds: Array[Node3D] = []
 var _voyager_skiff: Node3D
 var _voyager_beacon_mat: StandardMaterial3D
+var _coastal_sky_mat: ShaderMaterial
+var _proxima_sky_mat: ShaderMaterial
+var _singularity_sky_mat: ShaderMaterial
+var _heliopause_vista: Node3D
+var _proxima_vista: Node3D
+var _singularity_vista: Node3D
+var _pale_blue_dot: MeshInstance3D
+var _bow_shock_timer: float = 8.5
+var _flare_timer: float = 9.0
+var _flare_active_timer: float = 0.0
+var _flare_telegraph_timer: float = 0.0
+var _hitstop_timer: float = 0.0
 var _next_gyro_x: float = 58.0
 var _boss_gyro_toggle: bool = false
 var _carried_chapter_score: int = 0
@@ -341,6 +355,12 @@ func _ready() -> void:
 	_build_space_planetary_environment()
 	_build_ghost_trajectory_arc()
 	_build_debris_particles()
+	if world_env and world_env.environment and world_env.environment.sky and world_env.environment.sky.sky_material is ShaderMaterial:
+		_coastal_sky_mat = world_env.environment.sky.sky_material as ShaderMaterial
+	_proxima_sky_mat = ShaderMaterial.new()
+	_proxima_sky_mat.shader = PROXIMA_SKY_SHADER
+	_singularity_sky_mat = ShaderMaterial.new()
+	_singularity_sky_mat.shader = SINGULARITY_SKY_SHADER
 
 	cinema.setup(camera, bird)
 	_default_sun_transform = sun_light.transform
@@ -378,8 +398,8 @@ func launch_planet(planet_id: String, mode: GameState.LaunchMode) -> void:
 	if planet_id == "uranus" and mode == GameState.LaunchMode.BOSS_ENCOUNTER:
 		launch_planet("neptune", GameState.LaunchMode.BOSS_ENCOUNTER)
 		return
-	if planet_id == "jupiter" and mode == GameState.LaunchMode.PLAY_CHAPTER:
-		launch_inter_act_transition("jupiter")
+	if planet_id in ["jupiter", "heliopause", "accretion_spiral"] and mode == GameState.LaunchMode.PLAY_CHAPTER:
+		launch_inter_act_transition(planet_id)
 		return
 	is_freeplay = false
 	current_planet_id = planet_id
@@ -579,19 +599,30 @@ func launch_inter_act_transition(dest_planet_id: String) -> void:
 		_uranus_vista.visible = false
 	if _neptune_vista:
 		_neptune_vista.visible = false
+	if _heliopause_vista:
+		_heliopause_vista.visible = false
+	if _proxima_vista:
+		_proxima_vista.visible = false
+	if _singularity_vista:
+		_singularity_vista.visible = false
+	if _pale_blue_dot:
+		_pale_blue_dot.visible = false
 	if _voyager_skiff:
-		_voyager_skiff.visible = false
+		_voyager_skiff.visible = (dest_planet_id == "heliopause")
+		if _voyager_skiff.visible:
+			_voyager_skiff.position = Vector3(16.0, 2.2, -10.0)
 	if _distant_earth:
 		_distant_earth.visible = (dest_planet_id == "moon")
 	if _lunar_launchpad:
 		_lunar_launchpad.visible = false
-	if world_env and world_env.environment and world_env.environment.sky and world_env.environment.sky.sky_material is ShaderMaterial:
+	var is_singularity_dest := dest_planet_id in ["accretion_spiral", "photon_sphere"]
+	if not is_singularity_dest and world_env and world_env.environment and world_env.environment.sky and world_env.environment.sky.sky_material is ShaderMaterial:
 		(world_env.environment.sky.sky_material as ShaderMaterial).set_shader_parameter("starfield_strength", 1.0)
 	if _planet_mesh and _atmo_mesh:
-		_planet_mesh.visible = true
+		_planet_mesh.visible = not is_singularity_dest
 		_planet_mesh.scale = Vector3.ONE * 0.36
 		_planet_mesh.position = Vector3(26.0, -3.5, -44.0)
-		_atmo_mesh.visible = true
+		_atmo_mesh.visible = not is_singularity_dest
 		_atmo_mesh.scale = Vector3.ONE * 0.36
 		_atmo_mesh.position = _planet_mesh.position
 	if _galilean_moons:
@@ -647,10 +678,20 @@ func apply_planet_environment(planet_id: String) -> void:
 	if is_coastal:
 		_apply_coastal_palette(is_gale)
 
-	# Update Sky Gradient ShaderMaterial
+	# Update Sky Gradient ShaderMaterial (cached instances — zero runtime .new() churn)
 	var env := world_env.environment
-	if env and env.sky and env.sky.sky_material is ShaderMaterial:
-		var sm := env.sky.sky_material as ShaderMaterial
+	if env and env.sky:
+		if planet_id == "proxima_b" and _proxima_sky_mat:
+			env.sky.sky_material = _proxima_sky_mat
+			_proxima_sky_mat.set_shader_parameter("flare_intensity", 0.0)
+		elif planet_id in ["accretion_spiral", "photon_sphere"] and _singularity_sky_mat:
+			env.sky.sky_material = _singularity_sky_mat
+			_singularity_sky_mat.set_shader_parameter("bh_radius", 0.175 if planet_id == "photon_sphere" else 0.145)
+			_singularity_sky_mat.set_shader_parameter("pulse_intensity", 0.35 if planet_id == "photon_sphere" else 0.0)
+		elif _coastal_sky_mat:
+			env.sky.sky_material = _coastal_sky_mat
+	if env and env.sky and env.sky.sky_material == _coastal_sky_mat and _coastal_sky_mat != null:
+		var sm := _coastal_sky_mat
 		sm.set_shader_parameter("zenith_color", current_planet.get("sky_top", Color(0.14, 0.42, 0.80)))
 		sm.set_shader_parameter("mid_sky_color", current_planet.get("sky_mid", Color(0.42, 0.77, 0.90)))
 		sm.set_shader_parameter("horizon_color", current_planet.get("sky_horizon", Color(1.0, 0.75, 0.48)))
@@ -686,7 +727,7 @@ func apply_planet_environment(planet_id: String) -> void:
 			_atmo_mat.set_shader_parameter("intensity", float(current_planet.get("atmo_intensity", 1.0)))
 		if _ring_mesh:
 			var has_rings := bool(current_planet.get("has_rings", false))
-			var is_close_surface_rings := planet_id in ["moon", "mars", "venus", "jupiter", "saturn", "uranus", "neptune"]
+			var is_close_surface_rings := planet_id in ["moon", "mars", "venus", "jupiter", "saturn", "uranus", "neptune", "heliopause", "proxima_b", "accretion_spiral", "photon_sphere"]
 			_ring_mesh.visible = has_rings and not is_close_surface_rings
 			if _ring_mesh.visible:
 				var tilt := deg_to_rad(float(current_planet.get("axial_tilt_deg", 26.7)))
@@ -711,12 +752,22 @@ func apply_planet_environment(planet_id: String) -> void:
 			_uranus_vista.visible = (planet_id == "uranus")
 		if _neptune_vista:
 			_neptune_vista.visible = (planet_id == "neptune")
+		if _heliopause_vista:
+			_heliopause_vista.visible = (planet_id == "heliopause")
+		if _proxima_vista:
+			_proxima_vista.visible = (planet_id == "proxima_b")
+		if _singularity_vista:
+			_singularity_vista.visible = (planet_id in ["accretion_spiral", "photon_sphere"])
+		if _pale_blue_dot:
+			_pale_blue_dot.visible = false
 		if _voyager_skiff:
-			_voyager_skiff.visible = false
+			_voyager_skiff.visible = (planet_id == "heliopause")
+			if planet_id == "heliopause":
+				_voyager_skiff.position = Vector3(10.0, 2.8, -11.5)
 		if _galilean_moons:
 			_galilean_moons.visible = false
 		if _planet_mesh and _atmo_mesh:
-			var is_close_surface := planet_id in ["moon", "mars", "venus", "jupiter", "saturn", "uranus", "neptune"]
+			var is_close_surface := planet_id in ["moon", "mars", "venus", "jupiter", "saturn", "uranus", "neptune", "heliopause", "proxima_b", "accretion_spiral", "photon_sphere"]
 			var p_pos := Vector3(4.0, -71.5, -36.0) if is_close_surface else Vector3(4.0, -68.5, -24.0)
 			_planet_mesh.position = p_pos
 			_atmo_mesh.position = p_pos
@@ -729,7 +780,7 @@ func apply_planet_environment(planet_id: String) -> void:
 
 		var c_density := float(current_planet.get("cloud_density", 0.0))
 		var c_col: Color = current_planet.get("cloud_color", Color(1.0, 0.94, 0.86, 0.8))
-		var show_space_clouds := (c_density > 0.05) and not (planet_id in ["moon", "mars", "venus", "jupiter", "saturn", "uranus", "neptune"])
+		var show_space_clouds := (c_density > 0.05) and not (planet_id in ["moon", "mars", "venus", "jupiter", "saturn", "uranus", "neptune", "heliopause", "proxima_b", "accretion_spiral", "photon_sphere"])
 		for cn in _space_clouds:
 			cn.visible = show_space_clouds
 			if show_space_clouds:
@@ -834,6 +885,9 @@ func _handle_pointer_tap(screen_x: float) -> void:
 
 
 func _process(delta: float) -> void:
+	if _hitstop_timer > 0.0:
+		_hitstop_timer = maxf(_hitstop_timer - delta, 0.0)
+		return
 	_anim_time += delta
 	# Rotate all minimalist white wind turbine blades cleanly
 	var spin_spd := 4.2 if current_planet_id == "earth_gale" else 2.1
@@ -864,7 +918,8 @@ func _process(delta: float) -> void:
 	if _space_world.visible:
 		_space_world.global_position.x = vis_x
 		if _planet_mesh:
-			_planet_mesh.visible = not (is_running_stage and current_planet_id in ["moon", "mars", "venus", "jupiter", "saturn", "uranus", "neptune"])
+			var hide_sphere := (is_running_stage and current_planet_id in ["moon", "mars", "venus", "jupiter", "saturn", "uranus", "neptune", "heliopause", "proxima_b", "accretion_spiral", "photon_sphere"]) or (_pale_blue_dot != null and _pale_blue_dot.visible)
+			_planet_mesh.visible = not hide_sphere
 		_update_space_parallax(delta)
 
 	if not is_running_stage:
@@ -887,7 +942,50 @@ func _process(delta: float) -> void:
 
 	AudioDirector.set_airspeed(bird.velocity.length(), bool(current_planet.get("airless", false)))
 	_update_ghost_trajectory_arc()
-	bird.in_vortex_zone = in_boss_phase and (str(current_planet.get("boss_id", "")) in ["dust_devil_colossus", "great_red_spot", "great_dark_spot"])
+	bird.in_vortex_zone = in_boss_phase and (str(current_planet.get("boss_id", "")) in ["dust_devil_colossus", "great_red_spot", "great_dark_spot", "rogue_magnetar_probe", "singularity_core"])
+
+	# Act IV Ch. 9: Heliopause cosmic-ray bow-shock pulses & gliding IASA-Voyager escort
+	if current_planet_id == "heliopause" and not in_boss_phase:
+		if _voyager_skiff and _voyager_skiff.visible:
+			_voyager_skiff.position = Vector3(10.0 + sin(_anim_time * 0.45) * 1.4, 2.7 + sin(_anim_time * 0.9) * 0.42, -11.5)
+		_bow_shock_timer -= delta
+		if _bow_shock_timer <= 0.0:
+			_bow_shock_timer = _rng.randf_range(9.5, 12.5)
+			critical_crosswind_changed.emit(true, 0.85)
+			if bird.gyro_timer <= 0.0:
+				bird.velocity.x = maxf(bird.velocity.x - 1.8, 3.2)
+				bird.velocity.y += _rng.randf_range(-1.4, 1.4)
+			cinema.trigger_shake(0.18)
+			AudioDirector.play_wind_gust_roar(0.72)
+		elif _bow_shock_timer > 1.8:
+			critical_crosswind_changed.emit(false, 0.0)
+
+	# Act IV Ch. 10: Proxima Centauri b Stellar Flare Radiation Surges
+	if current_planet_id == "proxima_b":
+		if _flare_active_timer > 0.0:
+			_flare_active_timer -= delta
+			if _proxima_sky_mat:
+				_proxima_sky_mat.set_shader_parameter("flare_intensity", clampf(0.72 + 0.28 * sin(_anim_time * 12.0), 0.0, 1.0))
+			if bird.shield_timer <= 0.0 and not _is_bird_sheltered_in_arch():
+				bird.heat_level = minf(bird.heat_level + delta * 0.16, 1.0)
+			if _flare_active_timer <= 0.0:
+				critical_crosswind_changed.emit(false, 0.0)
+				if _proxima_sky_mat:
+					_proxima_sky_mat.set_shader_parameter("flare_intensity", 0.0)
+		elif _flare_telegraph_timer > 0.0:
+			_flare_telegraph_timer -= delta
+			if _proxima_sky_mat:
+				_proxima_sky_mat.set_shader_parameter("flare_intensity", clampf((1.6 - _flare_telegraph_timer) / 1.6, 0.0, 1.0) * 0.45)
+			critical_crosswind_changed.emit(true, 0.55)
+			if _flare_telegraph_timer <= 0.0:
+				_flare_active_timer = 2.8
+				cinema.trigger_shake(0.14)
+				AudioDirector.play_wind_gust_roar(0.65)
+		else:
+			_flare_timer -= delta
+			if _flare_timer <= 0.0:
+				_flare_timer = _rng.randf_range(10.5, 14.0)
+				_flare_telegraph_timer = 1.6
 
 	var t_mode := str(current_planet.get("thermal_mode", "none"))
 	if in_boss_phase:
@@ -1066,7 +1164,11 @@ func _on_cutscene_finished(kind: String) -> void:
 			GameState.mark_planet_completed(current_planet_id, score)
 			if current_planet_id == "neptune":
 				GameState.unlock_act_four_preview()
-				launch_act_three_finale()
+				launch_inter_act_transition("heliopause")
+				return
+			if current_planet_id == "photon_sphere":
+				GameState.mark_campaign_completed()
+				launch_grand_finale_epilogue()
 				return
 			var cur_act := int(current_planet.get("act", 1))
 			var next_id := PlanetsData.get_next_planet_id(current_planet_id)
@@ -1098,6 +1200,14 @@ func _on_cutscene_finished(kind: String) -> void:
 			if _atmo_mesh:
 				_atmo_mesh.scale = Vector3.ONE
 			stage_cleared.emit("neptune", score, false)
+		"grand_finale":
+			if _pale_blue_dot:
+				_pale_blue_dot.visible = false
+			if _planet_mesh:
+				_planet_mesh.scale = Vector3.ONE
+			if _atmo_mesh:
+				_atmo_mesh.scale = Vector3.ONE
+			stage_cleared.emit("photon_sphere", score, false)
 		"inter_act_transit":
 			if _planet_mesh:
 				_planet_mesh.scale = Vector3.ONE
@@ -1111,7 +1221,14 @@ func _on_cutscene_finished(kind: String) -> void:
 
 
 func _on_boss_phase_changed(phase: int, progress: float) -> void:
+	if phase > 1:
+		_trigger_hitstop(0.04)
+		cinema.add_trauma(0.45)
 	stage_progress_changed.emit(1.0, true, boss.boss_name, phase, progress)
+
+
+func _trigger_hitstop(dur: float) -> void:
+	_hitstop_timer = maxf(_hitstop_timer, dur)
 
 
 func _on_boss_ring_resonated(phase: int, done: int, total: int) -> void:
@@ -2151,6 +2268,7 @@ func _update_obstacles(delta: float) -> void:
 
 
 func _on_sonic_boom_triggered() -> void:
+	_trigger_hitstop(0.04)
 	cinema.add_trauma(0.55)
 
 
@@ -3318,6 +3436,73 @@ func _build_space_planetary_environment() -> void:
 	_voyager_skiff.visible = false
 	_space_world.add_child(_voyager_skiff)
 
+	# --- ACT IV CH. 9: HELIOPAUSE & OORT CLOUD ---
+	_heliopause_vista = Node3D.new()
+	_heliopause_vista.name = "HeliopauseVista"
+	_heliopause_vista.visible = false
+	_space_world.add_child(_heliopause_vista)
+	var oort_mat := _make_flat_toon_mat(Color(0.36, 0.48, 0.68), 0.55)
+	for i in range(10):
+		var ice := MeshInstance3D.new()
+		var ibox := BoxMesh.new()
+		ibox.size = Vector3(_rng.randf_range(1.2, 3.2), _rng.randf_range(1.0, 2.8), _rng.randf_range(1.2, 2.8))
+		ice.mesh = ibox
+		ice.material_override = oort_mat
+		ice.position = Vector3(-28.0 + float(i) * 6.5, _rng.randf_range(-5.0, 4.8), _rng.randf_range(-28.0, -14.0))
+		ice.rotation = Vector3(_rng.randf() * 0.8, _rng.randf() * 0.8, _rng.randf() * 0.8)
+		_heliopause_vista.add_child(ice)
+
+	# --- ACT IV CH. 10: PROXIMA CENTAURI B (CRIMSON DESERT & FROZEN GLACIERS) ---
+	_proxima_vista = Node3D.new()
+	_proxima_vista.name = "ProximaVista"
+	_proxima_vista.visible = false
+	_space_world.add_child(_proxima_vista)
+	var p_desert_mat := _make_unshaded_mat(Color(0.56, 0.18, 0.12))
+	p_desert_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var p_ice_mat := _make_unshaded_mat(Color(0.46, 0.66, 0.90))
+	p_ice_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var p_ridge_mesh := _build_ridge_mesh(96.0, 4.6, 0.15)
+	var p_desert := MeshInstance3D.new()
+	p_desert.mesh = p_ridge_mesh
+	p_desert.material_override = p_desert_mat
+	p_desert.position = Vector3(0.0, -6.2, -22.0)
+	_proxima_vista.add_child(p_desert)
+	var p_glacier := MeshInstance3D.new()
+	p_glacier.mesh = p_ridge_mesh
+	p_glacier.material_override = p_ice_mat
+	p_glacier.position = Vector3(0.0, 10.8, -26.0)
+	p_glacier.rotation.z = PI
+	_proxima_vista.add_child(p_glacier)
+
+	# --- ACT V CH. 11–12: ACCRETION SPIRAL & PHOTON SPHERE ---
+	_singularity_vista = Node3D.new()
+	_singularity_vista.name = "SingularityVista"
+	_singularity_vista.visible = false
+	_space_world.add_child(_singularity_vista)
+	var gold_jet_mat := _make_unshaded_mat(Color(1.0, 0.72, 0.24, 0.44))
+	var violet_jet_mat := _make_unshaded_mat(Color(0.68, 0.36, 1.0, 0.40))
+	for i in range(10):
+		var rib := MeshInstance3D.new()
+		var rbox := BoxMesh.new()
+		rbox.size = Vector3(_rng.randf_range(5.5, 11.0), 0.14, 0.12)
+		rib.mesh = rbox
+		rib.material_override = gold_jet_mat if i % 2 == 0 else violet_jet_mat
+		rib.position = Vector3(-24.0 + float(i) * 5.6, _rng.randf_range(-4.4, 4.8), _rng.randf_range(-20.0, -8.0))
+		rib.rotation.z = -0.18 if i % 2 == 0 else 0.14
+		_singularity_vista.add_child(rib)
+
+	# --- GRAND FINALE: PALE BLUE DOT (EARTH) ---
+	_pale_blue_dot = MeshInstance3D.new()
+	_pale_blue_dot.name = "PaleBlueDot"
+	var pbd_sph := SphereMesh.new()
+	pbd_sph.radius = 1.65
+	pbd_sph.height = 3.30
+	_pale_blue_dot.mesh = pbd_sph
+	var pbd_mat := _make_unshaded_mat(Color(0.28, 0.68, 1.0))
+	_pale_blue_dot.material_override = pbd_mat
+	_pale_blue_dot.visible = false
+	_space_world.add_child(_pale_blue_dot)
+
 	for i in range(12):
 		var cluster := Node3D.new()
 		cluster.position = Vector3(-32.0 + float(i) * 6.4, _rng.randf_range(-4.8, 5.4), _rng.randf_range(-20.0, -7.5))
@@ -3542,6 +3727,41 @@ func _start_ice_giant_orbital_skim() -> void:
 	bird.configure_for_planet(nep, GameState.get_suit_tier_for_planet("neptune"))
 	AudioDirector.set_planet_soundscape("neptune")
 	cinema.play_ice_giant_skim(nep)
+
+
+func launch_grand_finale_epilogue() -> void:
+	is_running_stage = false
+	in_boss_phase = false
+	_clear_dynamic_objects()
+	boss.visible = false
+	apply_planet_environment("photon_sphere")
+	if _singularity_vista:
+		_singularity_vista.visible = false
+	if _planet_mesh:
+		_planet_mesh.visible = false
+	if _atmo_mesh:
+		_atmo_mesh.visible = false
+	if _coastal_sky_mat and world_env and world_env.environment and world_env.environment.sky:
+		world_env.environment.sky.sky_material = _coastal_sky_mat
+		_coastal_sky_mat.set_shader_parameter("zenith_color", Color(0.02, 0.04, 0.14))
+		_coastal_sky_mat.set_shader_parameter("mid_sky_color", Color(0.12, 0.18, 0.36))
+		_coastal_sky_mat.set_shader_parameter("horizon_color", Color(0.32, 0.54, 0.78))
+		_coastal_sky_mat.set_shader_parameter("starfield_strength", 0.92)
+		_coastal_sky_mat.set_shader_parameter("sun_disc_radius", 0.028)
+		_coastal_sky_mat.set_shader_parameter("mist_strength", 0.0)
+	if _pale_blue_dot:
+		_pale_blue_dot.visible = true
+		_pale_blue_dot.position = Vector3(16.0, 1.4, -22.0)
+	cinema.play_grand_finale_epilogue()
+
+
+func _is_bird_sheltered_in_arch() -> bool:
+	var bx := bird.global_position.x
+	var by := bird.global_position.y
+	for ob in _obstacles:
+		if absf(float(ob["x"]) - bx) < 2.2 and absf(float(ob["gap_y"]) - by) < float(ob["half_gap"]) * 0.92:
+			return true
+	return false
 
 
 func launch_act_three_finale() -> void:

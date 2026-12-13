@@ -93,8 +93,8 @@ func _build_ui() -> void:
 	act_row.add_theme_constant_override("separation", 6)
 	vb.add_child(act_row)
 
-	for act_num in [1, 2, 3]:
-		var abtn := _make_btn("Act %s" % ["I", "II", "III"][act_num - 1])
+	for act_num in [1, 2, 3, 4, 5]:
+		var abtn := _make_btn("Act %s" % ["I", "II", "III", "IV", "V"][act_num - 1])
 		abtn.pressed.connect(func():
 			_drawer_panel.visible = false
 			jump_to_act_requested.emit(act_num)

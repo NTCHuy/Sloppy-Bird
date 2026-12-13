@@ -133,6 +133,26 @@ func set_planet_soundscape(planet_id: String) -> void:
 			_target_chord = PackedFloat32Array([130.81, 196.0, 233.08, 311.13])
 			_target_ambient_gain = 0.24
 			_target_wind = 0.68
+		"heliopause":
+			# Vast silent interstellar shimmer (vacuum)
+			_target_chord = PackedFloat32Array([164.81, 246.94, 329.63, 493.88])
+			_target_ambient_gain = 0.14
+			_target_wind = 0.0
+		"proxima_b":
+			# Warm crimson twilight Lydian chord
+			_target_chord = PackedFloat32Array([146.83, 220.0, 277.18, 369.99])
+			_target_ambient_gain = 0.22
+			_target_wind = 0.36
+		"accretion_spiral":
+			# Deep relativistic low fifth + haunting high shimmer
+			_target_chord = PackedFloat32Array([98.0, 146.83, 220.0, 329.63])
+			_target_ambient_gain = 0.26
+			_target_wind = 0.44
+		"photon_sphere":
+			# Ethereal suspended golden-violet chord at the edge of time
+			_target_chord = PackedFloat32Array([110.0, 164.81, 246.94, 369.99])
+			_target_ambient_gain = 0.28
+			_target_wind = 0.52
 		_:
 			_target_chord = PackedFloat32Array([220.0, 277.18, 329.63, 440.0])
 			_target_ambient_gain = 0.16
@@ -233,6 +253,21 @@ func play_rcs_puff() -> void:
 		"vol": 0.26,
 		"phase": 0.0,
 	})
+
+
+func play_victory_fanfare() -> void:
+	# Warm rising harmonic arpeggio chord (Sky-inspired finale resolution)
+	var notes := [261.63, 329.63, 392.0, 493.88, 523.25, 659.25]
+	for i in range(notes.size()):
+		_add_voice({
+			"type": "chime",
+			"freq": notes[i],
+			"freq_end": notes[i],
+			"age": -float(i) * 0.14,
+			"dur": 1.45,
+			"vol": 0.22,
+			"phase": 0.0,
+		})
 
 
 func play_chime(scale_index: int = -1, root_hz: float = 392.0) -> void:
